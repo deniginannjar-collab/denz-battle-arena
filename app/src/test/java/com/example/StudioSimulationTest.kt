@@ -1,0 +1,261 @@
+package com.example
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.example.domain.model.CameraMode
+import com.example.domain.model.GiftEventType
+import com.example.domain.model.SessionStatus
+import com.example.domain.model.SimCheckStatus
+import com.example.engine.AuthoritativeArenaValidator
+import com.example.engine.SimulationRosterFactory
+import com.example.ui.StudioViewModel
+import com.example.ui.studio.BattleArenaScreen
+import com.example.ui.theme.DenzLiveStudioTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class StudioSimulationTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun validatorRejectsDuplicatesInvalidAmountsAndOutOfBounds() {
+    val validator = AuthoritativeArenaValidator()
+    val first = validator.validateIncomingEvent("evt_1", 50, 0f, 5f)
+    val dup = validator.validateIncomingEvent("evt_1", 50, 0f, 5f)
+    val neg = validator.validateIncomingEvent("evt_2", -10, 0f, 5f)
+    val oob = validator.validateIncomingEvent("evt_3", 10, 120f, 0f)
+
+    assertTrue(first is AuthoritativeArenaValidator.ValidationOutcome.Accepted)
+    assertTrue(dup is AuthoritativeArenaValidator.ValidationOutcome.Rejected)
+    assertTrue(neg is AuthoritativeArenaValidator.ValidationOutcome.Rejected)
+    assertTrue(oob is AuthoritativeArenaValidator.ValidationOutcome.Rejected)
+  }
+
+  @Test
+  fun simulationRosterCreates5To10DummyPlayers() {
+    val players = SimulationRosterFactory.createDummyPlayers(6)
+    assertEquals(6, players.size)
+    assertTrue(players.all { it.isDummy })
+  }
+
+  @Test
+  fun viewModelCameraJoystickAttackAndSkillWork() {
+    val vm = StudioViewModel()
+    vm.startSession()
+    assertEquals(SessionStatus.ACTIVE, vm.uiState.value.sessionStatus)
+
+    assertEquals(CameraMode.THIRD_PERSON, vm.uiState.value.cameraMode)
+    vm.toggleCameraMode()
+    assertEquals(CameraMode.FIRST_PERSON, vm.uiState.value.cameraMode)
+    assertEquals(SimCheckStatus.PASS, vm.uiState.value.simVerifications.first { it.code == "SIM-04" }.status)
+
+    vm.handleJoystickInput(0.75f, 0.5f)
+    assertEquals(SimCheckStatus.PASS, vm.uiState.value.simVerifications.first { it.code == "SIM-05" }.status)
+
+    vm.onArenaBridgeEvent("HIT_MONSTER", """{"distance":2.0}""")
+    assertTrue(vm.uiState.value.arenaSummary.monsterHp < 180)
+    vm.onArenaBridgeEvent("SKILL_NOVA", """{"hitMonster":false}""")
+    assertEquals(SimCheckStatus.PASS, vm.uiState.value.simVerifications.first { it.code == "SIM-07" }.status)
+
+    vm.triggerSimulatedGift(GiftEventType.DRAGON_EVENT, "DeniHero")
+    assertTrue(vm.uiState.value.arenaSummary.bossActive)
+  }
+
+  @Test
+  fun battleArenaShowsPortraitRotationPromptWhenPortrait() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        Box(modifier = Modifier.fillMaxSize()) {
+          BattleArenaScreen(
+            state = vm.uiState.value,
+            viewModel = vm,
+            onExitArena = {},
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithText("Putar HP ke posisi horizontal untuk bermain").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_force_landscape").assertIsDisplayed()
+  }
+
+  @Test
+  fun arenaAssetsContainValidPipelineLoadingErrorAndFallback() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val assets = context.assets
+
+    val indexHtml = assets.open("arena/index.html").bufferedReader().use { it.readText() }
+    val charsJs = assets.open("arena/characters.js").bufferedReader().use { it.readText() }
+    val engineJs = assets.open("arena/engine.js").bufferedReader().use { it.readText() }
+    val texturesJs = assets.open("arena/textures.js").bufferedReader().use { it.readText() }
+
+    assertTrue(indexHtml.contains("loadingOverlay"))
+    assertTrue(indexHtml.contains("errorBanner"))
+    assertTrue(!indexHtml.contains("#163d2b"))
+
+    // Regression guard: draw, meshes, textures, vp, time must be destructured from ctx, not opts
+    assertTrue(charsJs.contains("= ctx || {}"))
+    assertTrue(texturesJs.contains("white"))
+
+    // Engine must transition READY, guard grass/tree bounds, avoid GLSL ES 3.00 mat3(uModel), and include 3D fallback
+    assertTrue(engineJs.contains("markReady"))
+    assertTrue(engineJs.contains("renderSoftware3DFallback"))
+    assertTrue(engineJs.contains("Math.min(grassLimit, state.grass.length)"))
+    assertTrue(!engineJs.contains("mat3(uModel)"))
+  }
+
+  @Test
+  fun threeJsWebJarAndIsolatedPocAssetsResolveLocallyWithoutCors() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    val threeJsResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/webjars/three/build/three.module.min.js"),
+    )
+    assertEquals(200, threeJsResp?.statusCode)
+    assertEquals("application/javascript", threeJsResp?.mimeType)
+    assertTrue((threeJsResp?.data?.readBytes()?.size ?: 0) > 100_000)
+
+    val gltfLoaderResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/webjars/three/examples/jsm/loaders/GLTFLoader.js"),
+    )
+    assertEquals(200, gltfLoaderResp?.statusCode)
+    assertEquals("application/javascript", gltfLoaderResp?.mimeType)
+    assertTrue((gltfLoaderResp?.data?.readBytes()?.size ?: 0) > 10_000)
+
+    val bufGeoUtilsResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/webjars/three/examples/jsm/utils/BufferGeometryUtils.js"),
+    )
+    assertEquals(200, bufGeoUtilsResp?.statusCode)
+    assertEquals("application/javascript", bufGeoUtilsResp?.mimeType)
+
+    val dracoLoaderResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/webjars/three/examples/jsm/loaders/DRACOLoader.js"),
+    )
+    assertEquals(200, dracoLoaderResp?.statusCode)
+    assertEquals("application/javascript", dracoLoaderResp?.mimeType)
+
+    val pocHtmlResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse(com.example.engine.ArenaWebAssetResolver.THREE_BASE_URL),
+    )
+    assertEquals(200, pocHtmlResp?.statusCode)
+    assertEquals("text/html", pocHtmlResp?.mimeType)
+
+    val blockedTraversal = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/../secret.txt"),
+    )
+    assertEquals(null, blockedTraversal)
+
+    val pocHtml = context.assets.open("arena/three_poc.html").bufferedReader().use { it.readText() }
+    val legacyHtml = context.assets.open("arena/index.html").bufferedReader().use { it.readText() }
+    assertTrue(pocHtml.contains("viewport-fit=cover"))
+    assertTrue(legacyHtml.contains("viewport-fit=cover"))
+
+    val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue(pocJs.contains("GLTFLoader"))
+    assertTrue(pocJs.contains("AnimationMixer"))
+    assertTrue(pocJs.contains("weaponSocketRight"))
+    assertTrue(pocJs.contains("RightHand"))
+    assertTrue(pocJs.contains("castShadow = true"))
+    assertTrue(pocJs.contains("receiveShadow = true"))
+    assertTrue(pocJs.contains("window.DenzArena"))
+    assertTrue(pocJs.contains("AndroidArenaBridge"))
+    assertTrue(pocJs.contains("ResizeObserver"))
+
+    assertEquals(
+      "model/gltf-binary",
+      com.example.engine.ArenaWebAssetResolver.mimeTypeFor("assets/models/hero_male.glb"),
+    )
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w800dp-h450dp-land")
+class ArenaLandscapeUiTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun battleArenaShowsWideLandscapeHudJoystickAttackSkillAndCameraSwitch() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        Box(modifier = Modifier.fillMaxSize()) {
+          BattleArenaScreen(
+            state = vm.uiState.value,
+            viewModel = vm,
+            onExitArena = {},
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_camera_switch").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_camera_zoom").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_graphics_cycle").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_engine_toggle").assertIsDisplayed()
+
+    assertEquals(com.example.domain.model.RendererEngine.LEGACY, vm.uiState.value.rendererEngine)
+    composeRule.onNodeWithTag("arena_engine_toggle").performClick()
+    assertEquals(com.example.domain.model.RendererEngine.THREE_POC, vm.uiState.value.rendererEngine)
+
+    composeRule.onNodeWithTag("arena_camera_switch").performClick()
+    assertEquals(CameraMode.FIRST_PERSON, vm.uiState.value.cameraMode)
+    composeRule.onNodeWithTag("arena_camera_zoom").performClick()
+    composeRule.onNodeWithTag("arena_graphics_cycle").performClick()
+    assertEquals(com.example.domain.model.GraphicsQuality.HIGH, vm.uiState.value.graphicsQuality)
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w960dp-h420dp-land")
+class ArenaUltraWideFullscreenUiTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun battleArenaFillsUltraWideLandscapeScreenWithInteractiveControls() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        Box(modifier = Modifier.fillMaxSize()) {
+          BattleArenaScreen(
+            state = vm.uiState.value,
+            viewModel = vm,
+            onExitArena = {},
+          )
+        }
+      }
+    }
+    composeRule.onNodeWithTag("arena_webview_host").assertIsDisplayed()
+    composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_exit_to_studio").assertIsDisplayed()
+
+    val rootBounds = composeRule.onNodeWithTag("arena_webview_host").fetchSemanticsNode().boundsInRoot
+    assertTrue(rootBounds.width > 900f)
+    assertTrue(rootBounds.height > 400f)
+  }
+}
