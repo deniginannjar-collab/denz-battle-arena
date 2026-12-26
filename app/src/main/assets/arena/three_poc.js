@@ -47,11 +47,6 @@ function showError(msg) {
   notifyHost('DIAG', { message: msg, error: true });
 }
 
-/**
- * Builds a procedural HDR-like environment texture via PMREMGenerator so
- * embedded PBR materials (metallic/roughness/ORM) on Avaturn GLB models
- * reflect realistic ambient sky/ground tones offline.
- */
 function createProceduralEnvironment(webGlRenderer) {
   const pmrem = new THREE.PMREMGenerator(webGlRenderer);
   const envScene = new THREE.Scene();
@@ -84,10 +79,6 @@ function createProceduralEnvironment(webGlRenderer) {
   return rt.texture;
 }
 
-/**
- * Builds a valid binary glTF 2.0 (.glb) rune crystal in memory to keep
- * baseline GLTFLoader.parse() verification active alongside Hero GLB loading.
- */
 function createTestRuneCrystalGlbBuffer() {
   const positions = new Float32Array([
      0.0,  1.2,  0.0,  -0.45, 0.35,  0.45,   0.45, 0.35,  0.45,
@@ -219,6 +210,7 @@ const state = {
   heroHasRig: false,
   heroAnimations: [],
   activeAnimName: null,
+  activeAnimIndex: -1,
   proceduralMotionActive: false,
   rightHandBoneName: null,
   socketMode: null,
@@ -248,6 +240,7 @@ let heroMotionGroup = null;
 let heroRoot = null;
 let heroMixer = null;
 const heroActions = new Map();
+const heroActionList = []; // Array terurut untuk akses index [0..6]
 let activeHeroAction = null;
 let weaponSocketRight = null;
 let weaponBasePos = new THREE.Vector3(-0.34, 0.82, 0.06);
@@ -257,10 +250,6 @@ let monsterMesh = null;
 let novaRing = null;
 let readySent = false;
 
-/**
- * Builds a compact 3D sci-fi/fantasy tactical blade accessory mounted inside
- * weaponSocketRight so static or rigged characters carry a visible right-hand weapon.
- */
 function createTempWeaponAccessory() {
   const weaponGroup = new THREE.Group();
   weaponGroup.name = 'TempRightHandSword';
@@ -288,33 +277,27 @@ function createTempWeaponAccessory() {
     roughness: 0.35,
   });
 
-  // Grip along +Z / +Y diagonal inside right hand
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.22, 10), gripMat);
   grip.rotation.x = Math.PI / 2;
   grip.position.set(0, 0, -0.02);
   weaponGroup.add(grip);
 
-  // Pommel
   const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), guardMat);
   pommel.position.set(0, 0, -0.14);
   weaponGroup.add(pommel);
 
-  // Crossguard
   const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 0.034), guardMat);
   guard.position.set(0, 0, 0.10);
   weaponGroup.add(guard);
 
-  // Main blade extending forward along +Z
   const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.068, 0.72), steelMat);
   blade.position.set(0, 0.008, 0.48);
   weaponGroup.add(blade);
 
-  // Glowing cyan energy spine
   const energyEdge = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.64), energyMat);
   energyEdge.position.set(0, 0.036, 0.45);
   weaponGroup.add(energyEdge);
 
-  // Tapered blade tip
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.16, 4), steelMat);
   tip.rotation.x = Math.PI / 2;
   tip.rotation.z = Math.PI / 4;
@@ -331,14 +314,22 @@ function createTempWeaponAccessory() {
   return weaponGroup;
 }
 
-function playHeroAnimation(name, fadeSec = 0.2, loopOnce = false) {
-  if (!heroMixer || !heroActions.size) return;
-  const clipKey = Array.from(heroActions.keys()).find(
-    (k) => k.toLowerCase() === String(name).toLowerCase()
-  );
-  if (!clipKey || state.activeAnimName === clipKey) return;
+function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false) {
+  if (!heroMixer || !heroActions.size) return null;
+
+  let clipKey = null;
+  if (typeof nameOrIndex === 'number' && Number.isInteger(nameOrIndex)) {
+    const entry = heroActionList[nameOrIndex];
+    if (entry) clipKey = entry.name;
+  } else {
+    clipKey = Array.from(heroActions.keys()).find(
+      (k) => k.toLowerCase() === String(nameOrIndex).toLowerCase()
+    );
+  }
+
+  if (!clipKey || state.activeAnimName === clipKey) return state.activeAnimName;
   const nextAction = heroActions.get(clipKey);
-  if (!nextAction) return;
+  if (!nextAction) return null;
 
   nextAction.reset();
   if (loopOnce) {
@@ -354,11 +345,14 @@ function playHeroAnimation(name, fadeSec = 0.2, loopOnce = false) {
   }
   activeHeroAction = nextAction;
   state.activeAnimName = clipKey;
+  state.activeAnimIndex = heroActionList.findIndex((a) => a.name === clipKey);
+  return clipKey;
 }
 
 function resolveDefaultIdleAnimationName() {
   if (heroActions.has('Idle')) return 'Idle';
   if (heroActions.has('Brag_n_Claps_Clean')) return 'Brag_n_Claps_Clean';
+  if (heroActionList.length > 0) return heroActionList[0].name;
   const firstKey = heroActions.keys().next();
   return firstKey && !firstKey.done ? firstKey.value : null;
 }
@@ -366,13 +360,24 @@ function resolveDefaultIdleAnimationName() {
 function registerHeroAnimationClips(clips, sourceLabel) {
   if (!heroMixer || !Array.isArray(clips) || clips.length === 0) return 0;
   let added = 0;
-  for (const clip of clips) {
-    if (!clip || !clip.name) continue;
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    if (!clip) continue;
+    const clipName = clip.name && clip.name.trim() ? clip.name.trim() : `Anim_${heroActionList.length}`;
     const action = heroMixer.clipAction(clip);
-    heroActions.set(clip.name, action);
-    const existingIdx = state.heroAnimations.findIndex((a) => a.name === clip.name);
+    heroActions.set(clipName, action);
+
+    const existingListIdx = heroActionList.findIndex((a) => a.name === clipName);
+    if (existingListIdx >= 0) {
+      heroActionList[existingListIdx] = { name: clipName, action, duration: clip.duration };
+    } else {
+      heroActionList.push({ name: clipName, action, duration: clip.duration });
+    }
+
+    const existingIdx = state.heroAnimations.findIndex((a) => a.name === clipName);
     const summary = {
-      name: clip.name,
+      index: heroActionList.findIndex((a) => a.name === clipName),
+      name: clipName,
       duration: Number(clip.duration.toFixed(2)),
       tracks: Array.isArray(clip.tracks) ? clip.tracks.length : 0,
       source: sourceLabel,
@@ -383,6 +388,7 @@ function registerHeroAnimationClips(clips, sourceLabel) {
       state.heroAnimations.push(summary);
     }
     added++;
+    console.log(`[DenzThreePOC][Clip #${summary.index}] "${clipName}" | ${summary.duration}s | ${summary.tracks} tracks`);
   }
   return added;
 }
@@ -484,7 +490,6 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     }
   });
 
-  // Scale uniformly to exact 1.78 m and snap feet strictly to Y = 0
   heroRoot.updateMatrixWorld(true);
   heroRoot.traverse((c) => {
     if (c.isSkinnedMesh && c.skeleton) c.skeleton.update();
@@ -508,7 +513,6 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
 
   heroMotionGroup.add(heroRoot);
 
-  // Collect and log all skeleton bones/joints for rigging compatibility verification
   const bones = collectHeroBones(heroRoot);
   state.heroHasRig = bones.length > 0;
   state.heroBones = bones.map((b, idx) => ({
@@ -522,13 +526,13 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     `model=${modelLabel}, rawH=${rawSize.y.toFixed(3)}m -> scaled=${scaledSize.x.toFixed(3)}x${scaledSize.y.toFixed(3)}x${scaledSize.z.toFixed(3)}m, minY=${(scaledBox.min.y + heroRoot.position.y).toFixed(4)}`
   );
   console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
-  if (bones.length > 0) console.table(state.heroBones);
 
-  // Initialize AnimationMixer or enable smooth procedural locomotion/combat for static meshes
   heroMixer = new THREE.AnimationMixer(heroRoot);
   heroActions.clear();
+  heroActionList.length = 0;
   state.heroAnimations = [];
   state.activeAnimName = null;
+  state.activeAnimIndex = -1;
   activeHeroAction = null;
   state.proceduralMotionActive = false;
 
@@ -545,7 +549,6 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     console.log(`[DenzThreePOC][HeroAnimations] 0 embedded clips in ${modelLabel}.glb; loading external clip(s)...`);
   }
 
-  // Attach weaponSocketRight to RightHand bone if rigged, else static right-hand anchor on heroMotionGroup
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
@@ -560,7 +563,6 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     state.socketReady = true;
     console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> bone "${rightHandBone.name}"`);
   } else {
-    // Verified right-hand position for 1.78m normalized soldier_sf.glb (feet at Y=0, facing +Z)
     weaponBasePos.set(-0.34, 0.82, 0.06);
     weaponBaseRot.set(0.32, 0.0, -0.08);
     weaponSocketRight.position.copy(weaponBasePos);
@@ -569,7 +571,6 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     state.rightHandBoneName = 'RightHand_StaticAnchor';
     state.socketMode = 'STATIC_ANCHOR';
     state.socketReady = true;
-    console.log('[DenzThreePOC][WeaponSocket] Model statis tanpa bone RightHand; attached "weaponSocketRight" -> static right-hand anchor (-0.34, 0.82, 0.06).');
   }
   weaponSocketRight.add(createTempWeaponAccessory());
 
@@ -582,24 +583,8 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   state.heroTriangles = totalTriangles;
   state.heroMeshes = meshSummaries;
 
-  console.log(
-    '[DenzThreePOC][HeroInspection]',
-    JSON.stringify({
-      model: modelLabel,
-      role: modelRole,
-      bytes: byteLength,
-      triangles: totalTriangles,
-      meshes: meshSummaries.length,
-      bones: bones.length,
-      animations: state.heroAnimations.length,
-      rightHandBone: state.rightHandBoneName,
-      socketMode: state.socketMode,
-      proceduralMotion: state.proceduralMotionActive,
-    })
-  );
-
   notifyHost('DIAG', {
-    message: `${modelLabel}.glb dimuat (${(byteLength / (1024 * 1024)).toFixed(2)} MB, ${totalTriangles} tris, ${bones.length} bones, ${state.socketMode})`,
+    message: `${modelLabel}.glb dimuat (${(byteLength / (1024 * 1024)).toFixed(2)} MB, ${totalTriangles} tris, ${bones.length} bones, ${state.heroAnimations.length} animasi)`,
     error: false,
   });
 }
@@ -628,7 +613,6 @@ try {
 
   scene.environment = createProceduralEnvironment(renderer);
 
-  // Lighting tuned for realistic PBR character & shadow clarity
   const hemi = new THREE.HemisphereLight(0xaad8ff, 0x264428, 0.9);
   scene.add(hemi);
 
@@ -650,7 +634,6 @@ try {
   rimLight.position.set(-8, 6, -10);
   scene.add(rimLight);
 
-  // Test Ground + Path Grid
   const groundGeo = new THREE.PlaneGeometry(70, 70, 24, 24);
   const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b6e38, roughness: 0.92, metalness: 0.02 });
   const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -664,13 +647,11 @@ try {
   grid.material.transparent = true;
   scene.add(grid);
 
-  // Player Root Group (No primitive replacement character geometry!)
   playerGroup = new THREE.Group();
   playerGroup.name = 'PlayerGroup';
   playerGroup.position.set(state.player.x, 0, state.player.z);
   scene.add(playerGroup);
 
-  // Target Monster Marker
   monsterMesh = new THREE.Mesh(
     new THREE.DodecahedronGeometry(0.95, 1),
     new THREE.MeshStandardMaterial({ color: 0x45a85f, roughness: 0.7 })
@@ -680,7 +661,6 @@ try {
   monsterMesh.receiveShadow = true;
   scene.add(monsterMesh);
 
-  // Skill Nova Ring
   novaRing = new THREE.Mesh(
     new THREE.RingGeometry(0.6, 1.2, 32),
     new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
@@ -689,7 +669,6 @@ try {
   novaRing.visible = false;
   scene.add(novaRing);
 
-  // Baseline GLTFLoader parse check + Avaturn/Soldier GLB load
   if (loadingText) loadingText.textContent = 'MEMUAT SOLDIER_SF.GLB & GLTFLOADER...';
   const loader = new GLTFLoader();
   const glbBuffer = createTestRuneCrystalGlbBuffer();
@@ -736,11 +715,10 @@ try {
                 playHeroAnimation(targetName, 0.15, false);
                 console.log(`[DenzThreePOC][AnimationPlay] Loop started -> "${targetName}" (${foundClipGlb.url})`);
                 notifyHost('DIAG', {
-                  message: `Animasi aktif (loop): ${targetName}`,
+                  message: `Animasi aktif (loop): ${targetName} (total ${state.heroAnimations.length} clip)`,
                   error: false,
                 });
               }
-              console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
             } else {
               console.warn('[DenzThreePOC][HeroAnimations] GLB animasi tidak memiliki clip:', foundClipGlb.url);
             }
@@ -787,15 +765,11 @@ try {
     );
   }
 
-  // Load soldier_sf.glb offline as temporary active character (with automatic fallback to hero_male.glb)
   (async () => {
     const startTs = performance.now();
     const found = await fetchFirstAvailableHeroGlb();
     if (!found) {
       state.heroStatus = 'MISSING_FILE';
-      console.warn(
-        '[DenzThreePOC] File soldier_sf.glb dan cadangan hero_male.glb tidak ditemukan di app/src/main/assets/models/'
-      );
       notifyHost('DIAG', {
         message: 'soldier_sf.glb & hero_male.glb belum ada di app/src/main/assets/models/',
         error: false,
@@ -805,7 +779,6 @@ try {
     parseHeroCandidate(found, startTs);
   })();
 
-  // Pointer camera orbit
   let activePointer = null;
   renderer.domElement.addEventListener('pointerdown', (e) => {
     activePointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -826,7 +799,6 @@ try {
     new ResizeObserver(resizeRenderer).observe(rootEl);
   }
 
-  // Preserve exact Android Bridge contract + expose Hero rig inspection helper
   window.DenzArena = {
     resize: resizeRenderer,
     getStatus() {
@@ -848,6 +820,7 @@ try {
         socketReady: state.socketReady,
         animationsCount: state.heroAnimations.length,
         activeAnimation: state.activeAnimName,
+        activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
       };
     },
@@ -864,11 +837,22 @@ try {
         weaponSocketName: weaponSocketRight ? weaponSocketRight.name : null,
         animations: state.heroAnimations,
         activeAnimation: state.activeAnimName,
+        activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
       };
     },
     playAnimation(name, loopOnce = false) {
       playHeroAnimation(name, 0.15, !!loopOnce);
+      return state.activeAnimName;
+    },
+    playAnimationByIndex(index, loopOnce = false) {
+      playHeroAnimation(Number(index), 0.15, !!loopOnce);
+      return state.activeAnimName;
+    },
+    nextAnimation() {
+      if (!heroActionList.length) return null;
+      const nextIdx = (state.activeAnimIndex + 1) % heroActionList.length;
+      playHeroAnimation(nextIdx, 0.2, false);
       return state.activeAnimName;
     },
     setJoystick(x, y) {
@@ -986,7 +970,6 @@ try {
       heroMixer.update(dt);
     }
 
-    // Smooth procedural locomotion, breathing, jump & attack swings for static meshes (0 clips/0 bones)
     if (heroMotionGroup && state.proceduralMotionActive) {
       const tSec = now * 0.001;
       let targetPosY = 0;
@@ -1118,8 +1101,9 @@ try {
         const rigTag = state.heroHasRig
           ? `${state.heroBones.length} bones`
           : 'Static+Proc';
-        const animTag = state.activeAnimName ? ` • ${state.activeAnimName}` : '';
-        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag}${state.socketReady ? ' + Socket' : ''}${animTag})`;
+        const animCountTag = state.heroAnimations.length > 0 ? ` • ${state.heroAnimations.length} clips` : '';
+        const animTag = state.activeAnimName ? ` • [${state.activeAnimIndex}] ${state.activeAnimName}` : '';
+        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag}${state.socketReady ? ' + Socket' : ''}${animCountTag}${animTag})`;
       }
       statusPill.textContent = `THREE.JS r${THREE.REVISION} • ${heroBadge} • ${state.cameraMode === 'FIRST_PERSON' ? 'FP' : 'TP'} • ${state.quality}`;
     }
