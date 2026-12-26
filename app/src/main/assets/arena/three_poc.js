@@ -8,9 +8,24 @@ const errorBanner = document.getElementById('errorBanner');
 const statusPill = document.getElementById('statusPill');
 
 const HERO_TARGET_HEIGHT_METERS = 1.78;
-const HERO_CANDIDATE_URLS = [
+const HERO_PRIMARY_CANDIDATES = [
+  'https://appassets.androidplatform.net/assets/models/soldier_sf.glb',
+  'https://appassets.androidplatform.net/assets/models/\u200bsoldier_sf.glb',
+  'https://appassets.androidplatform.net/assets/models/%E2%80%8Bsoldier_sf.glb',
+  'https://appassets.androidplatform.net/assets/arena/models/characters/soldier_sf.glb',
+];
+const HERO_FALLBACK_CANDIDATES = [
   'https://appassets.androidplatform.net/assets/models/hero_male.glb',
   'https://appassets.androidplatform.net/assets/arena/models/characters/hero_male.glb',
+];
+const HERO_ANIM_CLIP_SOURCES = [
+  {
+    preferredName: 'Brag_n_Claps_Clean',
+    urls: [
+      'https://appassets.androidplatform.net/assets/models/avatar_brag_claps.glb',
+      'https://appassets.androidplatform.net/assets/arena/models/characters/avatar_brag_claps.glb',
+    ],
+  },
 ];
 
 function notifyHost(eventType, payload) {
@@ -193,15 +208,20 @@ const state = {
   joyY: 0,
   gltfStatus: 'LOADING',
   heroStatus: 'CHECKING_GLB',
+  heroModelLabel: 'soldier_sf',
+  heroRole: null,
   heroUrl: null,
   heroBytes: 0,
   heroLoadMs: 0,
   heroTriangles: 0,
   heroMeshes: [],
   heroBones: [],
+  heroHasRig: false,
   heroAnimations: [],
   activeAnimName: null,
+  proceduralMotionActive: false,
   rightHandBoneName: null,
+  socketMode: null,
   socketReady: false,
   player: {
     x: 0,
@@ -211,7 +231,10 @@ const state = {
     yaw: Math.PI,
     attackTimer: 0,
     skillTimer: 0,
-    defendTimer: 0
+    defendTimer: 0,
+    walkPhase: 0,
+    wasAirborne: false,
+    landSquashTimer: 0
   },
   monster: { x: 4.5, z: -3.5, hp: 180, hitFlash: 0, alive: true },
   bossActive: false
@@ -221,15 +244,92 @@ let renderer = null;
 let scene = null;
 let camera = null;
 let playerGroup = null;
+let heroMotionGroup = null;
 let heroRoot = null;
 let heroMixer = null;
 const heroActions = new Map();
 let activeHeroAction = null;
 let weaponSocketRight = null;
+let weaponBasePos = new THREE.Vector3(-0.34, 0.82, 0.06);
+let weaponBaseRot = new THREE.Euler(0.32, 0.0, -0.08);
 let gltfCrystalGroup = null;
 let monsterMesh = null;
 let novaRing = null;
 let readySent = false;
+
+/**
+ * Builds a compact 3D sci-fi/fantasy tactical blade accessory mounted inside
+ * weaponSocketRight so static or rigged characters carry a visible right-hand weapon.
+ */
+function createTempWeaponAccessory() {
+  const weaponGroup = new THREE.Group();
+  weaponGroup.name = 'TempRightHandSword';
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xcfd9e6,
+    metalness: 0.88,
+    roughness: 0.22,
+  });
+  const energyMat = new THREE.MeshStandardMaterial({
+    color: 0x26e8ff,
+    emissive: 0x00b4d8,
+    emissiveIntensity: 0.85,
+    metalness: 0.35,
+    roughness: 0.2,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x1d232b,
+    metalness: 0.35,
+    roughness: 0.72,
+  });
+  const guardMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5c6b,
+    metalness: 0.75,
+    roughness: 0.35,
+  });
+
+  // Grip along +Z / +Y diagonal inside right hand
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.22, 10), gripMat);
+  grip.rotation.x = Math.PI / 2;
+  grip.position.set(0, 0, -0.02);
+  weaponGroup.add(grip);
+
+  // Pommel
+  const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), guardMat);
+  pommel.position.set(0, 0, -0.14);
+  weaponGroup.add(pommel);
+
+  // Crossguard
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 0.034), guardMat);
+  guard.position.set(0, 0, 0.10);
+  weaponGroup.add(guard);
+
+  // Main blade extending forward along +Z
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.068, 0.72), steelMat);
+  blade.position.set(0, 0.008, 0.48);
+  weaponGroup.add(blade);
+
+  // Glowing cyan energy spine
+  const energyEdge = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.64), energyMat);
+  energyEdge.position.set(0, 0.036, 0.45);
+  weaponGroup.add(energyEdge);
+
+  // Tapered blade tip
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.16, 4), steelMat);
+  tip.rotation.x = Math.PI / 2;
+  tip.rotation.z = Math.PI / 4;
+  tip.position.set(0, 0.008, 0.92);
+  weaponGroup.add(tip);
+
+  weaponGroup.traverse((part) => {
+    if (part.isMesh) {
+      part.castShadow = true;
+      part.receiveShadow = true;
+    }
+  });
+
+  return weaponGroup;
+}
 
 function playHeroAnimation(name, fadeSec = 0.2, loopOnce = false) {
   if (!heroMixer || !heroActions.size) return;
@@ -256,6 +356,37 @@ function playHeroAnimation(name, fadeSec = 0.2, loopOnce = false) {
   state.activeAnimName = clipKey;
 }
 
+function resolveDefaultIdleAnimationName() {
+  if (heroActions.has('Idle')) return 'Idle';
+  if (heroActions.has('Brag_n_Claps_Clean')) return 'Brag_n_Claps_Clean';
+  const firstKey = heroActions.keys().next();
+  return firstKey && !firstKey.done ? firstKey.value : null;
+}
+
+function registerHeroAnimationClips(clips, sourceLabel) {
+  if (!heroMixer || !Array.isArray(clips) || clips.length === 0) return 0;
+  let added = 0;
+  for (const clip of clips) {
+    if (!clip || !clip.name) continue;
+    const action = heroMixer.clipAction(clip);
+    heroActions.set(clip.name, action);
+    const existingIdx = state.heroAnimations.findIndex((a) => a.name === clip.name);
+    const summary = {
+      name: clip.name,
+      duration: Number(clip.duration.toFixed(2)),
+      tracks: Array.isArray(clip.tracks) ? clip.tracks.length : 0,
+      source: sourceLabel,
+    };
+    if (existingIdx >= 0) {
+      state.heroAnimations[existingIdx] = summary;
+    } else {
+      state.heroAnimations.push(summary);
+    }
+    added++;
+  }
+  return added;
+}
+
 function applyQuality(q) {
   state.quality = (q === 'LOW' || q === 'HIGH') ? q : 'MEDIUM';
   if (!renderer) return;
@@ -273,8 +404,8 @@ function resizeRenderer() {
   renderer.setSize(w, h, false);
 }
 
-async function fetchFirstAvailableHeroGlb() {
-  for (const url of HERO_CANDIDATE_URLS) {
+async function fetchFirstAvailableBuffer(urls, label) {
+  for (const url of urls) {
     try {
       const res = await fetch(url, { cache: 'no-cache' });
       if (res && res.ok) {
@@ -284,15 +415,35 @@ async function fetchFirstAvailableHeroGlb() {
         }
       }
     } catch (e) {
-      console.warn('[DenzThreePOC] Gagal probe URL hero:', url, e);
+      console.warn(`[DenzThreePOC] Gagal probe URL ${label}:`, url, e);
     }
   }
   return null;
 }
 
-function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
+async function fetchFirstAvailableHeroGlb() {
+  const primary = await fetchFirstAvailableBuffer(HERO_PRIMARY_CANDIDATES, 'soldier_sf');
+  if (primary) {
+    return { ...primary, modelLabel: 'soldier_sf', role: 'PRIMARY_SOLDIER_SF' };
+  }
+  console.warn('[DenzThreePOC] soldier_sf.glb tidak ditemukan/gagal dimuat; fallback ke hero_male.glb');
+  const fallback = await fetchFirstAvailableBuffer(HERO_FALLBACK_CANDIDATES, 'hero_male_fallback');
+  if (fallback) {
+    return { ...fallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE' };
+  }
+  return null;
+}
+
+function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 'soldier_sf', modelRole = 'PRIMARY_SOLDIER_SF') {
+  if (heroMotionGroup && playerGroup) {
+    playerGroup.remove(heroMotionGroup);
+  }
+  heroMotionGroup = new THREE.Group();
+  heroMotionGroup.name = 'HeroMotionGroup';
+  playerGroup.add(heroMotionGroup);
+
   heroRoot = gltf.scene;
-  heroRoot.name = 'HeroMaleAvaturnRoot';
+  heroRoot.name = modelLabel === 'soldier_sf' ? 'SoldierSFAvatarRoot' : 'HeroMaleAvaturnRoot';
 
   let totalTriangles = 0;
   const meshSummaries = [];
@@ -320,7 +471,8 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
         if (mat.roughnessMap) texFlags.push('roughness');
         if (mat.metalnessMap) texFlags.push('metallic');
         if (mat.aoMap) texFlags.push('ao');
-        if (mat.envMapIntensity !== undefined) mat.envMapIntensity = 0.85;
+        if (mat.emissiveMap) texFlags.push('emissive');
+        if (mat.envMapIntensity !== undefined) mat.envMapIntensity = 0.9;
       }
       meshSummaries.push({
         name: child.name || 'unnamed_mesh',
@@ -354,10 +506,11 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
   heroRoot.position.y -= scaledBox.min.y;
   heroRoot.updateMatrixWorld(true);
 
-  playerGroup.add(heroRoot);
+  heroMotionGroup.add(heroRoot);
 
   // Collect and log all skeleton bones/joints for rigging compatibility verification
   const bones = collectHeroBones(heroRoot);
+  state.heroHasRig = bones.length > 0;
   state.heroBones = bones.map((b, idx) => ({
     index: idx,
     name: b.name,
@@ -366,54 +519,87 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
   console.log('[DenzThreePOC][HeroMeshes]', JSON.stringify(meshSummaries));
   console.log(
     '[DenzThreePOC][HeroBounds]',
-    `rawH=${rawSize.y.toFixed(3)}m -> scaled=${scaledSize.x.toFixed(3)}x${scaledSize.y.toFixed(3)}x${scaledSize.z.toFixed(3)}m, minY=${(scaledBox.min.y + heroRoot.position.y).toFixed(4)}`
+    `model=${modelLabel}, rawH=${rawSize.y.toFixed(3)}m -> scaled=${scaledSize.x.toFixed(3)}x${scaledSize.y.toFixed(3)}x${scaledSize.z.toFixed(3)}m, minY=${(scaledBox.min.y + heroRoot.position.y).toFixed(4)}`
   );
-  console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}:`, bones.map((b) => b.name).join(', '));
-  console.table(state.heroBones);
+  console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
+  if (bones.length > 0) console.table(state.heroBones);
 
-  // Initialize AnimationMixer scaffold
+  // Initialize AnimationMixer or enable smooth procedural locomotion/combat for static meshes
   heroMixer = new THREE.AnimationMixer(heroRoot);
   heroActions.clear();
   state.heroAnimations = [];
+  state.activeAnimName = null;
+  activeHeroAction = null;
+  state.proceduralMotionActive = false;
+
   if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
-    for (const clip of gltf.animations) {
-      const action = heroMixer.clipAction(clip);
-      heroActions.set(clip.name, action);
-      state.heroAnimations.push({ name: clip.name, duration: Number(clip.duration.toFixed(2)) });
-    }
-    const defaultName = heroActions.has('Idle') ? 'Idle' : gltf.animations[0].name;
-    playHeroAnimation(defaultName, 0.1, false);
+    registerHeroAnimationClips(gltf.animations, sourceUrl);
+    const defaultName = resolveDefaultIdleAnimationName();
+    if (defaultName) playHeroAnimation(defaultName, 0.1, false);
     console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
+  } else if (bones.length === 0) {
+    state.proceduralMotionActive = true;
+    state.activeAnimName = 'ProceduralLocomotion';
+    console.log('[DenzThreePOC][HeroAnimations] 0 embedded clips & 0 bones (static mesh); procedural idle/walk/attack/jump enabled.');
   } else {
-    console.log('[DenzThreePOC][HeroAnimations] 0 embedded clips; AnimationMixer ready for Mixamo clips.');
+    console.log(`[DenzThreePOC][HeroAnimations] 0 embedded clips in ${modelLabel}.glb; loading external clip(s)...`);
   }
 
-  // Attach placeholder THREE.Group weaponSocketRight to RightHand bone
-  const rightHandBone = findRightHandBone(heroRoot, bones);
+  // Attach weaponSocketRight to RightHand bone if rigged, else static right-hand anchor on heroMotionGroup
+  const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
+  weaponSocketRight = new THREE.Group();
+  weaponSocketRight.name = 'weaponSocketRight';
   if (rightHandBone) {
-    weaponSocketRight = new THREE.Group();
-    weaponSocketRight.name = 'weaponSocketRight';
-    weaponSocketRight.position.set(0, 0.04, 0.02);
-    weaponSocketRight.rotation.set(0, 0, 0);
+    weaponBasePos.set(0, 0.04, 0.02);
+    weaponBaseRot.set(0, 0, 0);
+    weaponSocketRight.position.copy(weaponBasePos);
+    weaponSocketRight.rotation.copy(weaponBaseRot);
     rightHandBone.add(weaponSocketRight);
     state.rightHandBoneName = rightHandBone.name;
+    state.socketMode = 'BONE_RIGHT_HAND';
     state.socketReady = true;
-    console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> "${rightHandBone.name}"`);
+    console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> bone "${rightHandBone.name}"`);
   } else {
-    state.rightHandBoneName = null;
-    state.socketReady = false;
-    console.warn('[DenzThreePOC][WeaponSocket] Bone tangan kanan (RightHand) tidak ditemukan.');
+    // Verified right-hand position for 1.78m normalized soldier_sf.glb (feet at Y=0, facing +Z)
+    weaponBasePos.set(-0.34, 0.82, 0.06);
+    weaponBaseRot.set(0.32, 0.0, -0.08);
+    weaponSocketRight.position.copy(weaponBasePos);
+    weaponSocketRight.rotation.copy(weaponBaseRot);
+    heroMotionGroup.add(weaponSocketRight);
+    state.rightHandBoneName = 'RightHand_StaticAnchor';
+    state.socketMode = 'STATIC_ANCHOR';
+    state.socketReady = true;
+    console.log('[DenzThreePOC][WeaponSocket] Model statis tanpa bone RightHand; attached "weaponSocketRight" -> static right-hand anchor (-0.34, 0.82, 0.06).');
   }
+  weaponSocketRight.add(createTempWeaponAccessory());
 
   state.heroStatus = 'HERO_GLB_READY';
+  state.heroModelLabel = modelLabel;
+  state.heroRole = modelRole;
   state.heroUrl = sourceUrl;
   state.heroBytes = byteLength;
   state.heroLoadMs = Math.round(loadMs);
   state.heroTriangles = totalTriangles;
   state.heroMeshes = meshSummaries;
 
+  console.log(
+    '[DenzThreePOC][HeroInspection]',
+    JSON.stringify({
+      model: modelLabel,
+      role: modelRole,
+      bytes: byteLength,
+      triangles: totalTriangles,
+      meshes: meshSummaries.length,
+      bones: bones.length,
+      animations: state.heroAnimations.length,
+      rightHandBone: state.rightHandBoneName,
+      socketMode: state.socketMode,
+      proceduralMotion: state.proceduralMotionActive,
+    })
+  );
+
   notifyHost('DIAG', {
-    message: `Hero GLB dimuat (${(byteLength / (1024 * 1024)).toFixed(2)} MB, ${totalTriangles} tris, ${bones.length} bones, socket=${state.rightHandBoneName || 'none'})`,
+    message: `${modelLabel}.glb dimuat (${(byteLength / (1024 * 1024)).toFixed(2)} MB, ${totalTriangles} tris, ${bones.length} bones, ${state.socketMode})`,
     error: false,
   });
 }
@@ -503,8 +689,8 @@ try {
   novaRing.visible = false;
   scene.add(novaRing);
 
-  // Baseline GLTFLoader parse check + Avaturn Hero GLB load
-  if (loadingText) loadingText.textContent = 'MEMERIKSA HERO_MALE.GLB & GLTFLOADER...';
+  // Baseline GLTFLoader parse check + Avaturn/Soldier GLB load
+  if (loadingText) loadingText.textContent = 'MEMUAT SOLDIER_SF.GLB & GLTFLOADER...';
   const loader = new GLTFLoader();
   const glbBuffer = createTestRuneCrystalGlbBuffer();
   loader.parse(
@@ -528,33 +714,95 @@ try {
     }
   );
 
-  // Load real offline Avaturn hero_male.glb if placed in app/src/main/assets/models/hero_male.glb
+  async function loadExternalHeroAnimationClips() {
+    if (!heroMixer || !heroRoot || !state.heroHasRig) return;
+    for (const source of HERO_ANIM_CLIP_SOURCES) {
+      const foundClipGlb = await fetchFirstAvailableBuffer(source.urls, source.preferredName);
+      if (!foundClipGlb) {
+        console.warn(`[DenzThreePOC][HeroAnimations] File animasi tidak ditemukan untuk ${source.preferredName}`);
+        continue;
+      }
+      await new Promise((resolve) => {
+        loader.parse(
+          foundClipGlb.buffer,
+          '',
+          (animGltf) => {
+            const count = registerHeroAnimationClips(animGltf.animations, foundClipGlb.url);
+            if (count > 0) {
+              const targetName = heroActions.has(source.preferredName)
+                ? source.preferredName
+                : resolveDefaultIdleAnimationName();
+              if (targetName) {
+                playHeroAnimation(targetName, 0.15, false);
+                console.log(`[DenzThreePOC][AnimationPlay] Loop started -> "${targetName}" (${foundClipGlb.url})`);
+                notifyHost('DIAG', {
+                  message: `Animasi aktif (loop): ${targetName}`,
+                  error: false,
+                });
+              }
+              console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
+            } else {
+              console.warn('[DenzThreePOC][HeroAnimations] GLB animasi tidak memiliki clip:', foundClipGlb.url);
+            }
+            resolve();
+          },
+          (err) => {
+            console.warn('[DenzThreePOC][HeroAnimations] Gagal parse animasi:', foundClipGlb.url, err);
+            resolve();
+          }
+        );
+      });
+    }
+  }
+
+  function parseHeroCandidate(candidate, startTs) {
+    loader.parse(
+      candidate.buffer,
+      '',
+      (gltf) => {
+        mountLoadedHeroGlb(
+          gltf,
+          candidate.url,
+          candidate.buffer.byteLength,
+          performance.now() - startTs,
+          candidate.modelLabel,
+          candidate.role
+        );
+        if (state.heroHasRig && state.heroAnimations.length === 0) {
+          loadExternalHeroAnimationClips();
+        }
+      },
+      async (err) => {
+        console.warn(`[DenzThreePOC] Gagal parse ${candidate.modelLabel}.glb:`, err);
+        if (candidate.role === 'PRIMARY_SOLDIER_SF') {
+          const fallback = await fetchFirstAvailableBuffer(HERO_FALLBACK_CANDIDATES, 'hero_male_fallback');
+          if (fallback) {
+            parseHeroCandidate({ ...fallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE' }, startTs);
+            return;
+          }
+        }
+        state.heroStatus = 'HERO_PARSE_ERROR';
+        showError(`Gagal parse ${candidate.modelLabel}.glb: ` + (err && err.message ? err.message : String(err)));
+      }
+    );
+  }
+
+  // Load soldier_sf.glb offline as temporary active character (with automatic fallback to hero_male.glb)
   (async () => {
     const startTs = performance.now();
     const found = await fetchFirstAvailableHeroGlb();
     if (!found) {
       state.heroStatus = 'MISSING_FILE';
       console.warn(
-        '[DenzThreePOC] File hero_male.glb belum ditemukan. Letakkan file asli di app/src/main/assets/models/hero_male.glb'
+        '[DenzThreePOC] File soldier_sf.glb dan cadangan hero_male.glb tidak ditemukan di app/src/main/assets/models/'
       );
       notifyHost('DIAG', {
-        message: 'hero_male.glb belum ada di app/src/main/assets/models/hero_male.glb',
+        message: 'soldier_sf.glb & hero_male.glb belum ada di app/src/main/assets/models/',
         error: false,
       });
       return;
     }
-
-    loader.parse(
-      found.buffer,
-      '',
-      (gltf) => {
-        mountLoadedHeroGlb(gltf, found.url, found.buffer.byteLength, performance.now() - startTs);
-      },
-      (err) => {
-        state.heroStatus = 'HERO_PARSE_ERROR';
-        showError('Gagal parse hero_male.glb: ' + (err && err.message ? err.message : String(err)));
-      }
-    );
+    parseHeroCandidate(found, startTs);
   })();
 
   // Pointer camera orbit
@@ -588,24 +836,40 @@ try {
         revision: THREE.REVISION,
         gltf: state.gltfStatus,
         heroStatus: state.heroStatus,
+        heroModel: state.heroModelLabel,
+        heroRole: state.heroRole,
         heroUrl: state.heroUrl,
         heroBytes: state.heroBytes,
         heroTriangles: state.heroTriangles,
+        hasRig: state.heroHasRig,
         bonesCount: state.heroBones.length,
         rightHandBone: state.rightHandBoneName,
+        socketMode: state.socketMode,
         socketReady: state.socketReady,
         animationsCount: state.heroAnimations.length,
+        activeAnimation: state.activeAnimName,
+        proceduralMotion: state.proceduralMotionActive,
       };
     },
     getHeroRigInfo() {
       return {
         heroStatus: state.heroStatus,
+        heroModel: state.heroModelLabel,
+        heroRole: state.heroRole,
+        hasRig: state.heroHasRig,
         meshes: state.heroMeshes,
         bones: state.heroBones,
         rightHandBone: state.rightHandBoneName,
+        socketMode: state.socketMode,
         weaponSocketName: weaponSocketRight ? weaponSocketRight.name : null,
         animations: state.heroAnimations,
+        activeAnimation: state.activeAnimName,
+        proceduralMotion: state.proceduralMotionActive,
       };
+    },
+    playAnimation(name, loopOnce = false) {
+      playHeroAnimation(name, 0.15, !!loopOnce);
+      return state.activeAnimName;
     },
     setJoystick(x, y) {
       state.joyX = Math.max(-1, Math.min(1, Number(x) || 0));
@@ -689,11 +953,20 @@ try {
 
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
     if (p.defendTimer > 0) p.defendTimer = Math.max(0, p.defendTimer - dt);
+    if (p.landSquashTimer > 0) p.landSquashTimer = Math.max(0, p.landSquashTimer - dt);
 
     if (p.y > 0 || p.vy > 0) {
+      p.wasAirborne = true;
       p.y += p.vy * dt;
       p.vy -= 18 * dt;
-      if (p.y < 0) { p.y = 0; p.vy = 0; }
+      if (p.y <= 0) {
+        p.y = 0;
+        p.vy = 0;
+        if (p.wasAirborne) {
+          p.wasAirborne = false;
+          p.landSquashTimer = 0.16;
+        }
+      }
     }
 
     playerGroup.position.set(p.x, p.y, p.z);
@@ -701,11 +974,95 @@ try {
 
     if (heroMixer) {
       if (p.y <= 0.05 && p.attackTimer <= 0 && p.defendTimer <= 0) {
-        if (mag > 0.6) playHeroAnimation('Run', 0.18, false);
-        else if (mag > 0.04) playHeroAnimation('Walk', 0.18, false);
-        else playHeroAnimation('Idle', 0.22, false);
+        if (mag > 0.6 && heroActions.has('Run')) {
+          playHeroAnimation('Run', 0.18, false);
+        } else if (mag > 0.04 && heroActions.has('Walk')) {
+          playHeroAnimation('Walk', 0.18, false);
+        } else {
+          const defaultIdle = resolveDefaultIdleAnimationName();
+          if (defaultIdle) playHeroAnimation(defaultIdle, 0.22, false);
+        }
       }
       heroMixer.update(dt);
+    }
+
+    // Smooth procedural locomotion, breathing, jump & attack swings for static meshes (0 clips/0 bones)
+    if (heroMotionGroup && state.proceduralMotionActive) {
+      const tSec = now * 0.001;
+      let targetPosY = 0;
+      let targetPosZ = 0;
+      let targetRotX = 0;
+      let targetRotY = 0;
+      let targetRotZ = 0;
+      let targetScaleY = 1;
+      let targetScaleXZ = 1;
+      let weaponSwingX = 0;
+      let weaponSwingY = 0;
+      let weaponSwingZ = 0;
+
+      if (p.attackTimer > 0 || p.skillTimer > 0) {
+        const totalDur = p.skillTimer > 0 ? 0.65 : 0.45;
+        const rem = p.skillTimer > 0 ? p.skillTimer : p.attackTimer;
+        const prog = Math.max(0, Math.min(1, 1 - rem / totalDur));
+        const swingArc = Math.sin(prog * Math.PI);
+        targetPosZ = swingArc * 0.26;
+        targetPosY = swingArc * 0.06;
+        targetRotX = swingArc * 0.24;
+        targetRotY = Math.sin(prog * Math.PI * 1.4 - 0.5) * 0.58;
+        weaponSwingX = -1.15 * swingArc + 0.35;
+        weaponSwingY = 0.65 * Math.cos(prog * Math.PI);
+        weaponSwingZ = -0.35 * swingArc;
+      } else if (p.defendTimer > 0) {
+        targetScaleY = 0.94;
+        targetScaleXZ = 1.03;
+        targetRotY = -0.36;
+        targetRotX = 0.12;
+        weaponSwingX = -0.75;
+        weaponSwingY = 0.95;
+      } else if (p.y > 0.05 || p.vy > 0) {
+        targetRotX = p.vy >= 0 ? -0.15 : 0.12;
+        targetScaleY = p.vy >= 0 ? 1.04 : 0.97;
+        targetScaleXZ = p.vy >= 0 ? 0.97 : 1.02;
+        weaponSwingX = -0.28;
+      } else if (mag > 0.04) {
+        p.walkPhase += dt * (7.5 + mag * 5.2);
+        const step = Math.sin(p.walkPhase);
+        targetPosY = Math.abs(step) * (0.045 + mag * 0.04);
+        targetRotX = 0.09 + mag * 0.14;
+        targetRotZ = step * (0.04 + mag * 0.035);
+        targetRotY = Math.cos(p.walkPhase) * 0.045;
+        weaponSwingX = step * 0.26;
+        weaponSwingZ = Math.cos(p.walkPhase) * 0.08;
+      } else {
+        const breath = Math.sin(tSec * 2.2);
+        targetScaleY = 1 + breath * 0.012;
+        targetScaleXZ = 1 - breath * 0.004;
+        targetRotZ = Math.sin(tSec * 1.1) * 0.012;
+        targetRotX = Math.cos(tSec * 1.5) * 0.008;
+        weaponSwingX = breath * 0.035;
+      }
+
+      if (p.landSquashTimer > 0) {
+        const sq = Math.sin((p.landSquashTimer / 0.16) * Math.PI);
+        targetScaleY -= sq * 0.08;
+        targetScaleXZ += sq * 0.04;
+      }
+
+      const blend = Math.min(1, dt * 14);
+      heroMotionGroup.position.y += (targetPosY - heroMotionGroup.position.y) * blend;
+      heroMotionGroup.position.z += (targetPosZ - heroMotionGroup.position.z) * blend;
+      heroMotionGroup.rotation.x += (targetRotX - heroMotionGroup.rotation.x) * blend;
+      heroMotionGroup.rotation.y += (targetRotY - heroMotionGroup.rotation.y) * blend;
+      heroMotionGroup.rotation.z += (targetRotZ - heroMotionGroup.rotation.z) * blend;
+      heroMotionGroup.scale.x += (targetScaleXZ - heroMotionGroup.scale.x) * blend;
+      heroMotionGroup.scale.y += (targetScaleY - heroMotionGroup.scale.y) * blend;
+      heroMotionGroup.scale.z += (targetScaleXZ - heroMotionGroup.scale.z) * blend;
+
+      if (weaponSocketRight && state.socketMode === 'STATIC_ANCHOR') {
+        weaponSocketRight.rotation.x += (weaponBaseRot.x + weaponSwingX - weaponSocketRight.rotation.x) * blend;
+        weaponSocketRight.rotation.y += (weaponBaseRot.y + weaponSwingY - weaponSocketRight.rotation.y) * blend;
+        weaponSocketRight.rotation.z += (weaponBaseRot.z + weaponSwingZ - weaponSocketRight.rotation.z) * blend;
+      }
     }
 
     if (gltfCrystalGroup) {
@@ -755,9 +1112,15 @@ try {
       notifyHost('READY', { renderer: `Three.js r${THREE.REVISION} (${state.gltfStatus})` });
     }
     if (statusPill) {
-      const heroBadge = state.heroStatus === 'HERO_GLB_READY'
-        ? `HERO OK (${state.heroBones.length} bones${state.socketReady ? ' + Socket' : ''})`
-        : 'LETAKKAN hero_male.glb -> assets/models/';
+      let heroBadge = 'LETAKKAN soldier_sf.glb -> assets/models/';
+      if (state.heroStatus === 'HERO_GLB_READY') {
+        const trisK = `${(state.heroTriangles / 1000).toFixed(1)}k tris`;
+        const rigTag = state.heroHasRig
+          ? `${state.heroBones.length} bones`
+          : 'Static+Proc';
+        const animTag = state.activeAnimName ? ` • ${state.activeAnimName}` : '';
+        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag}${state.socketReady ? ' + Socket' : ''}${animTag})`;
+      }
       statusPill.textContent = `THREE.JS r${THREE.REVISION} • ${heroBadge} • ${state.cameraMode === 'FIRST_PERSON' ? 'FP' : 'TP'} • ${state.quality}`;
     }
     if (tick % 15 === 0) {
