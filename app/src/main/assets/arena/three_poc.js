@@ -334,6 +334,9 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
 
   // Scale uniformly to exact 1.78 m and snap feet strictly to Y = 0
   heroRoot.updateMatrixWorld(true);
+  heroRoot.traverse((c) => {
+    if (c.isSkinnedMesh && c.skeleton) c.skeleton.update();
+  });
   const rawBox = new THREE.Box3().setFromObject(heroRoot);
   const rawSize = new THREE.Vector3();
   rawBox.getSize(rawSize);
@@ -342,6 +345,9 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs) {
     heroRoot.scale.multiplyScalar(scaleFactor);
   }
   heroRoot.updateMatrixWorld(true);
+  heroRoot.traverse((c) => {
+    if (c.isSkinnedMesh && c.skeleton) c.skeleton.update();
+  });
   const scaledBox = new THREE.Box3().setFromObject(heroRoot);
   const scaledSize = new THREE.Vector3();
   scaledBox.getSize(scaledSize);

@@ -185,6 +185,29 @@ class StudioSimulationTest {
       "model/gltf-binary",
       com.example.engine.ArenaWebAssetResolver.mimeTypeFor("assets/models/hero_male.glb"),
     )
+
+    val heroGlbResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/hero_male.glb"),
+    )
+    assertEquals(200, heroGlbResp?.statusCode)
+    assertEquals("model/gltf-binary", heroGlbResp?.mimeType)
+    val heroBytes = heroGlbResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue(heroBytes.size > 3_000_000)
+    // Verify glTF 2.0 binary magic header ('glTF')
+    assertEquals('g'.code.toByte(), heroBytes[0])
+    assertEquals('l'.code.toByte(), heroBytes[1])
+    assertEquals('T'.code.toByte(), heroBytes[2])
+    assertEquals('F'.code.toByte(), heroBytes[3])
+
+    val bragGlbResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/avatar_brag_claps.glb"),
+    )
+    assertEquals(200, bragGlbResp?.statusCode)
+    assertEquals("model/gltf-binary", bragGlbResp?.mimeType)
+    val bragBytes = bragGlbResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue(bragBytes.size > 3_000_000)
   }
 }
 
