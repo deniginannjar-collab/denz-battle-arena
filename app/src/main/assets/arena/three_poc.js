@@ -240,7 +240,7 @@ let heroMotionGroup = null;
 let heroRoot = null;
 let heroMixer = null;
 const heroActions = new Map();
-const heroActionList = []; // Array terurut untuk akses index [0..6]
+const heroActionList = [];
 let activeHeroAction = null;
 let weaponSocketRight = null;
 let weaponBasePos = new THREE.Vector3(-0.34, 0.82, 0.06);
@@ -355,6 +355,17 @@ function resolveDefaultIdleAnimationName() {
   if (heroActionList.length > 0) return heroActionList[0].name;
   const firstKey = heroActions.keys().next();
   return firstKey && !firstKey.done ? firstKey.value : null;
+}
+
+function findAnimKeyByKeywords(keywords) {
+  const keys = Array.from(heroActions.keys());
+  for (const kw of keywords) {
+    const exact = keys.find((k) => k.toLowerCase() === kw);
+    if (exact) return exact;
+    const partial = keys.find((k) => k.toLowerCase().includes(kw));
+    if (partial) return partial;
+  }
+  return null;
 }
 
 function registerHeroAnimationClips(clips, sourceLabel) {
@@ -538,7 +549,7 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
 
   if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
     registerHeroAnimationClips(gltf.animations, sourceUrl);
-    const defaultName = resolveDefaultIdleAnimationName();
+    const defaultName = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
     if (defaultName) playHeroAnimation(defaultName, 0.1, false);
     console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
   } else if (bones.length === 0) {
@@ -710,7 +721,7 @@ try {
             if (count > 0) {
               const targetName = heroActions.has(source.preferredName)
                 ? source.preferredName
-                : resolveDefaultIdleAnimationName();
+                : (findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName());
               if (targetName) {
                 playHeroAnimation(targetName, 0.15, false);
                 console.log(`[DenzThreePOC][AnimationPlay] Loop started -> "${targetName}" (${foundClipGlb.url})`);
@@ -874,12 +885,14 @@ try {
     triggerJump() {
       if (state.player.y <= 0.05) {
         state.player.vy = 7.4;
-        playHeroAnimation('Jump', 0.12, true);
+        const jumpKey = findAnimKeyByKeywords(['jump', 'leap', 'hop']);
+        if (jumpKey) playHeroAnimation(jumpKey, 0.12, true);
       }
     },
     triggerAttack() {
       state.player.attackTimer = 0.45;
-      playHeroAnimation('Attack', 0.1, true);
+      const atkKey = findAnimKeyByKeywords(['attack', 'slash', 'swing', 'punch', 'hit', 'strike']);
+      if (atkKey) playHeroAnimation(atkKey, 0.1, true);
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
       if (d < 5.5) {
         state.monster.hitFlash = 0.25;
@@ -890,13 +903,15 @@ try {
     },
     triggerSkill() {
       state.player.skillTimer = 0.65;
-      playHeroAnimation('Attack', 0.1, true);
+      const skillKey = findAnimKeyByKeywords(['skill', 'nova', 'special', 'attack', 'slash']);
+      if (skillKey) playHeroAnimation(skillKey, 0.1, true);
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
       notifyHost('SKILL_NOVA', { hitMonster: d < 9.5 });
     },
     triggerDefend() {
       state.player.defendTimer = 1.0;
-      playHeroAnimation('Defend', 0.12, false);
+      const defKey = findAnimKeyByKeywords(['defend', 'block', 'shield', 'guard']);
+      if (defKey) playHeroAnimation(defKey, 0.12, false);
     },
     triggerInteract() {
       notifyHost('EXPLORE_RUINS', { x: state.player.x, z: state.player.z });
@@ -958,12 +973,14 @@ try {
 
     if (heroMixer) {
       if (p.y <= 0.05 && p.attackTimer <= 0 && p.defendTimer <= 0) {
-        if (mag > 0.6 && heroActions.has('Run')) {
-          playHeroAnimation('Run', 0.18, false);
-        } else if (mag > 0.04 && heroActions.has('Walk')) {
-          playHeroAnimation('Walk', 0.18, false);
+        if (mag > 0.6) {
+          const runKey = findAnimKeyByKeywords(['run', 'sprint', 'jog']);
+          if (runKey) playHeroAnimation(runKey, 0.18, false);
+        } else if (mag > 0.04) {
+          const walkKey = findAnimKeyByKeywords(['walk', 'stride', 'move']);
+          if (walkKey) playHeroAnimation(walkKey, 0.18, false);
         } else {
-          const defaultIdle = resolveDefaultIdleAnimationName();
+          const defaultIdle = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
           if (defaultIdle) playHeroAnimation(defaultIdle, 0.22, false);
         }
       }
