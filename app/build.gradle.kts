@@ -1,11 +1,28 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+}
+
+// Restore debug.keystore on CI runners (e.g. GitHub Actions where debug.keystore is gitignored)
+// from tracked debug.keystore.base64 without modifying signingConfigs or existing keystores.
+val ciDebugKeystoreFile = rootProject.file("debug.keystore")
+val ciDebugKeystoreBase64File = rootProject.file("debug.keystore.base64")
+if (!ciDebugKeystoreFile.isFile) {
+  if (ciDebugKeystoreBase64File.isFile) {
+    val decodedBytes =
+      Base64.getMimeDecoder().decode(ciDebugKeystoreBase64File.readText(Charsets.UTF_8))
+    ciDebugKeystoreFile.writeBytes(decodedBytes)
+  } else {
+    val sdkDebugKeystore = File(System.getProperty("user.home"), ".android/debug.keystore")
+    if (sdkDebugKeystore.isFile) {
+      sdkDebugKeystore.copyTo(ciDebugKeystoreFile, overwrite = false)
+    }
+  }
 }
 
 android {
@@ -78,13 +95,24 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+// Apply Google Services plugin only when google-services.json is present (Firebase is not yet used).
+val hasGoogleServicesJson =
+  listOf(
+      file("google-services.json"),
+      file("src/debug/google-services.json"),
+      file("src/release/google-services.json"),
+    )
+    .any { it.isFile }
+if (hasGoogleServicesJson) {
+  apply(plugin = "com.google.gms.google-services")
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
+  // Uncomment when Firebase / google-services.json is enabled:
+  // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)
@@ -107,7 +135,8 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
+  // Uncomment when Firebase AI Logic / App Check is integrated:
+  // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
@@ -117,8 +146,8 @@ dependencies {
   // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  // implementation(libs.firebase.appcheck.recaptcha)
+  // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.logging.interceptor)
