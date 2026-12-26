@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.domain.model.ActiveArenaEvent
 import com.example.domain.model.ActivityKind
+import com.example.domain.model.ArenaWeaponType
 import com.example.domain.model.CameraMode
 import com.example.domain.model.CharacterAppearance
 import com.example.domain.model.CharacterGender
@@ -262,6 +263,24 @@ class StudioViewModel : ViewModel() {
     }
   }
 
+  fun setArenaWeapon(weapon: ArenaWeaponType) {
+    _uiState.update { cur ->
+      cur.copy(
+        arenaWeapon = weapon,
+        statusBannerMessage =
+          if (weapon == ArenaWeaponType.UNARMED) "Mode tangan kosong aktif (senjata disembunyikan)"
+          else "Senjata aktif: ${weapon.label}",
+      )
+    }
+  }
+
+  fun cycleArenaWeapon() {
+    val entries = ArenaWeaponType.entries
+    val curIdx = entries.indexOf(_uiState.value.arenaWeapon)
+    val next = entries[(curIdx + 1) % entries.size]
+    setArenaWeapon(next)
+  }
+
   fun setAudioVolume(volume: Float) {
     _uiState.update { it.copy(audioVolume = volume.coerceIn(0f, 1f)) }
   }
@@ -325,11 +344,21 @@ class StudioViewModel : ViewModel() {
         }
       }
 
+      val nextWeapon =
+        if ((giftType == GiftEventType.DRAGON_EVENT || giftType == GiftEventType.WORLD_BOSS) &&
+          cur.arenaWeapon == ArenaWeaponType.UNARMED
+        ) {
+          ArenaWeaponType.RIFLE
+        } else {
+          cur.arenaWeapon
+        }
+
       cur.copy(
         giftRules = updatedRules,
         dummyPlayers = updatedDummies,
         hostPlayer = nextHost,
         arenaSummary = nextArena,
+        arenaWeapon = nextWeapon,
         activeEvents = listOf(newEvent) + cur.activeEvents.take(4),
         activityFeed =
           prependActivity(
@@ -449,9 +478,21 @@ class StudioViewModel : ViewModel() {
       "HIT_DRAGON" -> handleServerAttack(isBoss = true)
       "ATTACK_SWING" -> {
         _uiState.update { state ->
-          state.copy(arenaSummary = state.arenaSummary.copy(nearbyTargetLabel = "Serangan ayunan pedang! Dekati monster untuk hit."))
+          val msg =
+            if (state.arenaWeapon == ArenaWeaponType.UNARMED) {
+              "Serangan tangan kosong! Dekati monster untuk hit."
+            } else {
+              "Tembakan ${state.arenaWeapon.label} dilepaskan! Arahkan ke target."
+            }
+          state.copy(arenaSummary = state.arenaSummary.copy(nearbyTargetLabel = msg))
         }
         markSimCheck("SIM-07", SimCheckStatus.PASS, "Tombol Attack aktif & divalidasi")
+      }
+      "WEAPON_CHANGED" -> {
+        val weaponType = ArenaWeaponType.fromWireId(json.optString("weaponType"))
+        if (weaponType != null) {
+          _uiState.update { it.copy(arenaWeapon = weaponType) }
+        }
       }
       "SKILL_NOVA" -> {
         val hitMonster = json.optBoolean("hitMonster", false)

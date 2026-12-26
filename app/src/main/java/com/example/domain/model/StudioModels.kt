@@ -43,6 +43,18 @@ enum class RendererEngine(val label: String) {
   THREE_POC("Three.js POC"),
 }
 
+enum class ArenaWeaponType(val wireId: String, val label: String) {
+  PISTOL("pistol", "Pistol"),
+  RIFLE("rifle", "Rifle"),
+  SHOTGUN("shotgun", "Shotgun"),
+  UNARMED("none", "Kosong");
+
+  companion object {
+    fun fromWireId(raw: String?): ArenaWeaponType? =
+      entries.firstOrNull { it.wireId.equals(raw?.trim(), ignoreCase = true) }
+  }
+}
+
 enum class WorldRegion(
   val title: String,
   val subtitle: String,
@@ -208,6 +220,7 @@ data class StudioUiState(
   val cameraMode: CameraMode = CameraMode.THIRD_PERSON,
   val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
   val rendererEngine: RendererEngine = RendererEngine.LEGACY,
+  val arenaWeapon: ArenaWeaponType = ArenaWeaponType.PISTOL,
   val audioVolume: Float = 0.65f,
   val audioMuted: Boolean = false,
   val hostPlayer: PlayerEntity =

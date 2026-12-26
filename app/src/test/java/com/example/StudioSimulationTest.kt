@@ -181,6 +181,20 @@ class StudioSimulationTest {
     assertTrue(pocJs.contains("AndroidArenaBridge"))
     assertTrue(pocJs.contains("ResizeObserver"))
 
+    // Sword removed; firearm weapon system attached to mixamorig:RightHand
+    assertTrue(!pocJs.contains("TempRightHandSword"))
+    assertTrue(!pocJs.contains("createTempWeaponAccessory"))
+    assertTrue(pocJs.contains("mixamorig:RightHand"))
+    assertTrue(pocJs.contains("Weapon_Pistol"))
+    assertTrue(pocJs.contains("Weapon_Rifle"))
+    assertTrue(pocJs.contains("Weapon_Shotgun"))
+    assertTrue(pocJs.contains("MuzzleFlash"))
+    assertTrue(pocJs.contains("setWeapon"))
+    assertTrue(pocJs.contains("hideWeapon"))
+    assertTrue(pocJs.contains("showWeapon"))
+    assertTrue(pocJs.contains("cycleWeapon"))
+    assertTrue(pocJs.contains("onGameEvent"))
+
     assertEquals(
       "model/gltf-binary",
       com.example.engine.ArenaWebAssetResolver.mimeTypeFor("assets/models/hero_male.glb"),
@@ -238,16 +252,42 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("arena_camera_zoom").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_graphics_cycle").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_engine_toggle").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_weapon_cycle").assertIsDisplayed()
 
     assertEquals(com.example.domain.model.RendererEngine.LEGACY, vm.uiState.value.rendererEngine)
     composeRule.onNodeWithTag("arena_engine_toggle").performClick()
     assertEquals(com.example.domain.model.RendererEngine.THREE_POC, vm.uiState.value.rendererEngine)
+
+    assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
+    composeRule.onNodeWithTag("arena_weapon_cycle").performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
 
     composeRule.onNodeWithTag("arena_camera_switch").performClick()
     assertEquals(CameraMode.FIRST_PERSON, vm.uiState.value.cameraMode)
     composeRule.onNodeWithTag("arena_camera_zoom").performClick()
     composeRule.onNodeWithTag("arena_graphics_cycle").performClick()
     assertEquals(com.example.domain.model.GraphicsQuality.HIGH, vm.uiState.value.graphicsQuality)
+  }
+
+  @Test
+  fun weaponSystemCyclesHidesAndActivatesOnBossEvent() {
+    val vm = StudioViewModel()
+    assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
+
+    vm.cycleArenaWeapon()
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
+    vm.cycleArenaWeapon()
+    assertEquals(com.example.domain.model.ArenaWeaponType.SHOTGUN, vm.uiState.value.arenaWeapon)
+    vm.cycleArenaWeapon()
+    assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
+    vm.cycleArenaWeapon()
+    assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
+
+    // Hide weapon (unarmed), then trigger boss game event -> automatically activates Rifle
+    vm.setArenaWeapon(com.example.domain.model.ArenaWeaponType.UNARMED)
+    assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
+    vm.triggerSimulatedGift(GiftEventType.DRAGON_EVENT, "DeniHero")
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
   }
 }
 
@@ -280,5 +320,65 @@ class ArenaUltraWideFullscreenUiTest {
     val rootBounds = composeRule.onNodeWithTag("arena_webview_host").fetchSemanticsNode().boundsInRoot
     assertTrue(rootBounds.width > 900f)
     assertTrue(rootBounds.height > 400f)
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GlbInspectorVerificationTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun glbInspectorReadsAllAssetModelsAccurately() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val reports = com.example.engine.GlbStructureInspector.inspectAll(context)
+    assertTrue(reports.size >= 4)
+
+    val soldier = reports.first { it.fileName == "soldier_sf.glb" }
+    assertEquals(9, soldier.animations.size)
+    assertEquals("Running", soldier.animations[0].name)
+    assertTrue(soldier.animations[0].durationSeconds > 0.5)
+    assertEquals("Idle", soldier.animations[5].name)
+    assertEquals(34, soldier.bones.size)
+    assertTrue(soldier.bones.contains("mixamorig:RightHand"))
+    assertEquals("Mesh_0", soldier.meshPrimitives.first().meshName)
+    assertEquals("Material_0", soldier.meshPrimitives.first().materialName)
+    assertEquals(14251, soldier.totalVertices)
+    assertEquals(19148, soldier.totalTriangles)
+
+    val meshy = reports.first { it.fileName == "Meshy_AI_soldier_sf_20261226_animate.glb" }
+    assertEquals(7, meshy.animations.size)
+    assertEquals(34, meshy.bones.size)
+
+    val combined = com.example.engine.GlbStructureInspector.formatCombinedReport(reports)
+    assertTrue(combined.contains("[0] Running"))
+    assertTrue(combined.contains("mixamorig:RightHand"))
+    assertTrue(combined.contains("Total Vertex   : 14251"))
+    assertTrue(combined.contains("Total Triangles: 19148"))
+  }
+
+  @Test
+  fun glbInspectorDialogDisplaysReportAndCopiesToClipboard() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        com.example.ui.studio.StudioDashboardScreen(
+          state = vm.uiState.value,
+          viewModel = vm,
+          onOpenArena = {},
+        )
+      }
+    }
+
+    composeRule.onNodeWithTag("btn_open_glb_inspector").performClick()
+    composeRule.onNodeWithTag("glb_inspector_dialog").assertIsDisplayed()
+    composeRule.waitUntil(timeoutMillis = 5000) {
+      runCatching {
+        composeRule.onNodeWithTag("glb_inspector_report_text").assertIsDisplayed()
+      }.isSuccess
+    }
+    composeRule.onNodeWithTag("btn_copy_glb_data").performClick()
+    composeRule.onNodeWithText("Data Tersalin!").assertIsDisplayed()
   }
 }

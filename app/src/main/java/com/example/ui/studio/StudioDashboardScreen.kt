@@ -35,7 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -52,9 +54,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.ActivityKind
+import com.example.domain.model.ArenaWeaponType
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GraphicsQuality
 import com.example.domain.model.RendererEngine
@@ -82,6 +87,7 @@ import com.example.ui.components.ArenaWebController
 import com.example.ui.components.DenzGlassCard
 import com.example.ui.components.DenzQrPreviewBox
 import com.example.ui.components.DenzStatusChip
+import com.example.ui.components.GlbInspectorDialog
 import com.example.ui.components.VirtualJoystick
 import com.example.ui.theme.DenzCrimson
 import com.example.ui.theme.DenzDeepSpace
@@ -103,6 +109,11 @@ fun StudioDashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val clipboard = LocalClipboardManager.current
+  var showGlbInspector by remember { mutableStateOf(false) }
+
+  if (showGlbInspector) {
+    GlbInspectorDialog(onDismiss = { showGlbInspector = false })
+  }
 
   LazyColumn(
     modifier = modifier.fillMaxSize().padding(14.dp),
@@ -226,6 +237,18 @@ fun StudioDashboardScreen(
             Spacer(Modifier.width(6.dp))
             Text("Main 3D Arena", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        OutlinedButton(
+          onClick = { showGlbInspector = true },
+          border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.75f)),
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_open_glb_inspector"),
+        ) {
+          Icon(Icons.Filled.DataObject, contentDescription = null, tint = DenzGold, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Inspeksi Struktur .GLB (Sementara)", color = DenzGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -589,6 +612,35 @@ fun BattleArenaScreen(
             var camZoomPreset by remember { androidx.compose.runtime.mutableIntStateOf(1) }
             val zoomLabels = listOf("Dekat", "Sedang", "Jauh")
             val zoomDists = listOf(4.6f, 6.6f, 9.2f)
+
+            val isUnarmed = state.arenaWeapon == ArenaWeaponType.UNARMED
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = DenzDeepSpace.copy(alpha = 0.84f),
+              border = BorderStroke(1.dp, if (isUnarmed) DenzTextMuted else DenzGold.copy(alpha = 0.85f)),
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .testTag("arena_weapon_cycle")
+                  .clickable { viewModel.cycleArenaWeapon() },
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.GpsFixed,
+                  contentDescription = "Ganti Senjata",
+                  tint = if (isUnarmed) DenzTextSecondary else DenzGold,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = state.arenaWeapon.label,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (isUnarmed) DenzTextSecondary else DenzGold,
+                )
+              }
+            }
 
             Surface(
               shape = RoundedCornerShape(10.dp),

@@ -422,6 +422,20 @@ class ArenaWebController {
     eval("window.DenzArena && window.DenzArena.triggerInteract()")
   }
 
+  fun setWeapon(weaponType: String) {
+    val safeType = weaponType.replace("'", "")
+    eval("window.DenzArena && window.DenzArena.setWeapon && window.DenzArena.setWeapon('$safeType')")
+  }
+
+  fun hideWeapon() {
+    eval("window.DenzArena && window.DenzArena.hideWeapon && window.DenzArena.hideWeapon()")
+  }
+
+  fun triggerWeaponGameEvent(eventName: String) {
+    val safeEvent = eventName.replace("'", "")
+    eval("window.DenzArena && window.DenzArena.onGameEvent && window.DenzArena.onGameEvent('$safeEvent')")
+  }
+
   fun reloadArena(url: String = ArenaWebAssetResolver.LEGACY_ASSET_URL) {
     webView?.post {
       webView?.loadUrl(url)
@@ -688,6 +702,11 @@ fun Arena3DWebView(
   LaunchedEffect(pageLoaded, worldSyncJson) {
     if (pageLoaded) {
       controller.eval("window.DenzArena && window.DenzArena.syncWorldState(${JSONObject.quote(worldSyncJson)})")
+    }
+  }
+  LaunchedEffect(pageLoaded, state.arenaWeapon) {
+    if (pageLoaded) {
+      controller.setWeapon(state.arenaWeapon.wireId)
     }
   }
 }

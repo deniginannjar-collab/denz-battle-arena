@@ -215,6 +215,10 @@ const state = {
   rightHandBoneName: null,
   socketMode: null,
   socketReady: false,
+  weaponType: 'pistol',
+  weaponVisible: true,
+  muzzleFlashTimer: 0,
+  recoilAmount: 0,
   player: {
     x: 0,
     y: 0,
@@ -243,75 +247,359 @@ const heroActions = new Map();
 const heroActionList = [];
 let activeHeroAction = null;
 let weaponSocketRight = null;
-let weaponBasePos = new THREE.Vector3(-0.34, 0.82, 0.06);
-let weaponBaseRot = new THREE.Euler(0.32, 0.0, -0.08);
+let weaponPivot = null;
+const weaponMeshes = new Map();
+const weaponMuzzleFlashes = [];
+let weaponBasePos = new THREE.Vector3(0.005, 0.068, 0.002);
+let weaponBaseRot = new THREE.Euler(Math.PI + 0.25, 0.0, 0.0);
 let gltfCrystalGroup = null;
 let monsterMesh = null;
 let novaRing = null;
 let readySent = false;
 
-function createTempWeaponAccessory() {
-  const weaponGroup = new THREE.Group();
-  weaponGroup.name = 'TempRightHandSword';
+const VALID_WEAPON_TYPES = ['pistol', 'rifle', 'shotgun', 'none'];
 
-  const steelMat = new THREE.MeshStandardMaterial({
-    color: 0xcfd9e6,
-    metalness: 0.88,
-    roughness: 0.22,
+function normalizeWeaponType(rawType) {
+  const key = String(rawType || '').trim().toLowerCase();
+  if (!key || key === 'none' || key === 'unarmed' || key === 'empty' || key === 'kosong' || key === 'off' || key === 'hide') {
+    return 'none';
+  }
+  if (key === 'rifle' || key === 'ar' || key === 'carbine' || key === 'smg' || key === 'assault') {
+    return 'rifle';
+  }
+  if (key === 'shotgun' || key === 'sg' || key === 'pump') {
+    return 'shotgun';
+  }
+  if (key === 'pistol' || key === 'gun' || key === 'handgun' || key === 'sidearm') {
+    return 'pistol';
+  }
+  return 'pistol';
+}
+
+function createFirearmMaterials() {
+  return {
+    gunmetal: new THREE.MeshStandardMaterial({
+      color: 0x262e38,
+      metalness: 0.85,
+      roughness: 0.28,
+    }),
+    darkSteel: new THREE.MeshStandardMaterial({
+      color: 0x161b22,
+      metalness: 0.78,
+      roughness: 0.36,
+    }),
+    polymer: new THREE.MeshStandardMaterial({
+      color: 0x1c2026,
+      metalness: 0.18,
+      roughness: 0.74,
+    }),
+    oliveGrip: new THREE.MeshStandardMaterial({
+      color: 0x2f3b33,
+      metalness: 0.12,
+      roughness: 0.8,
+    }),
+    chrome: new THREE.MeshStandardMaterial({
+      color: 0x8f9aa8,
+      metalness: 0.9,
+      roughness: 0.2,
+    }),
+    sightGlow: new THREE.MeshStandardMaterial({
+      color: 0x22e8ff,
+      emissive: 0x00b4d8,
+      emissiveIntensity: 0.95,
+      metalness: 0.2,
+      roughness: 0.2,
+    }),
+    flashMat: new THREE.MeshBasicMaterial({
+      color: 0xffc845,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+    }),
+  };
+}
+
+function attachMuzzleFlash(group, zTip, yBarrel, scale = 1.0) {
+  const flashGroup = new THREE.Group();
+  flashGroup.name = 'MuzzleFlash';
+  flashGroup.position.set(0, yBarrel, zTip);
+  flashGroup.visible = false;
+
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3b0,
+    transparent: true,
+    opacity: 0.95,
   });
-  const energyMat = new THREE.MeshStandardMaterial({
-    color: 0x26e8ff,
-    emissive: 0x00b4d8,
-    emissiveIntensity: 0.85,
-    metalness: 0.35,
-    roughness: 0.2,
-  });
-  const gripMat = new THREE.MeshStandardMaterial({
-    color: 0x1d232b,
-    metalness: 0.35,
-    roughness: 0.72,
-  });
-  const guardMat = new THREE.MeshStandardMaterial({
-    color: 0x4b5c6b,
-    metalness: 0.75,
-    roughness: 0.35,
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0xff8c1a,
+    transparent: true,
+    opacity: 0.82,
+    side: THREE.DoubleSide,
   });
 
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.22, 10), gripMat);
-  grip.rotation.x = Math.PI / 2;
-  grip.position.set(0, 0, -0.02);
-  weaponGroup.add(grip);
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.032 * scale, 0.13 * scale, 8), flameMat);
+  cone.rotation.x = Math.PI / 2;
+  cone.position.z = 0.06 * scale;
+  flashGroup.add(cone);
 
-  const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), guardMat);
-  pommel.position.set(0, 0, -0.14);
-  weaponGroup.add(pommel);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.024 * scale, 8, 8), coreMat);
+  flashGroup.add(core);
 
-  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 0.034), guardMat);
-  guard.position.set(0, 0, 0.10);
-  weaponGroup.add(guard);
+  group.add(flashGroup);
+  weaponMuzzleFlashes.push(flashGroup);
+}
 
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.068, 0.72), steelMat);
-  blade.position.set(0, 0.008, 0.48);
-  weaponGroup.add(blade);
-
-  const energyEdge = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.64), energyMat);
-  energyEdge.position.set(0, 0.036, 0.45);
-  weaponGroup.add(energyEdge);
-
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.16, 4), steelMat);
-  tip.rotation.x = Math.PI / 2;
-  tip.rotation.z = Math.PI / 4;
-  tip.position.set(0, 0.008, 0.92);
-  weaponGroup.add(tip);
-
-  weaponGroup.traverse((part) => {
-    if (part.isMesh) {
+function finalizeWeaponShadows(group) {
+  group.traverse((part) => {
+    if (part.isMesh && part.name !== 'MuzzleFlash' && part.parent?.name !== 'MuzzleFlash') {
       part.castShadow = true;
       part.receiveShadow = true;
     }
   });
+}
 
-  return weaponGroup;
+function createPistolMesh(mats) {
+  const g = new THREE.Group();
+  g.name = 'Weapon_Pistol';
+
+  // Grip centered near (0, 0, 0) to align inside mixamorig:RightHand palm
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.105, 0.042), mats.polymer);
+  grip.position.set(0, -0.012, -0.015);
+  grip.rotation.x = -0.22;
+  g.add(grip);
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.024, 0.175), mats.polymer);
+  frame.position.set(0, 0.042, 0.058);
+  g.add(frame);
+
+  const triggerGuard = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.026, 0.042), mats.polymer);
+  triggerGuard.position.set(0, 0.022, 0.036);
+  g.add(triggerGuard);
+
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.03, 0.188), mats.gunmetal);
+  slide.position.set(0, 0.064, 0.062);
+  g.add(slide);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.045, 10), mats.chrome);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.063, 0.165);
+  g.add(barrel);
+
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.008, 0.008), mats.sightGlow);
+  frontSight.position.set(0, 0.082, 0.145);
+  g.add(frontSight);
+
+  attachMuzzleFlash(g, 0.19, 0.063, 0.9);
+  finalizeWeaponShadows(g);
+  return g;
+}
+
+function createRifleMesh(mats) {
+  const g = new THREE.Group();
+  g.name = 'Weapon_Rifle';
+
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.105, 0.04), mats.oliveGrip);
+  grip.position.set(0, -0.012, -0.01);
+  grip.rotation.x = -0.24;
+  g.add(grip);
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.062, 0.25), mats.gunmetal);
+  receiver.position.set(0, 0.056, 0.065);
+  g.add(receiver);
+
+  const magazine = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.12, 0.048), mats.darkSteel);
+  magazine.position.set(0, -0.02, 0.11);
+  magazine.rotation.x = 0.2;
+  g.add(magazine);
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.085, 0.19), mats.polymer);
+  stock.position.set(0, 0.042, -0.145);
+  g.add(stock);
+
+  const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.048, 0.22), mats.polymer);
+  handguard.position.set(0, 0.06, 0.29);
+  g.add(handguard);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.24, 10), mats.darkSteel);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.064, 0.44);
+  g.add(barrel);
+
+  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.014, 0.042, 10), mats.chrome);
+  muzzleBrake.rotation.x = Math.PI / 2;
+  muzzleBrake.position.set(0, 0.064, 0.56);
+  g.add(muzzleBrake);
+
+  const opticBody = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.032, 0.075), mats.darkSteel);
+  opticBody.position.set(0, 0.104, 0.08);
+  g.add(opticBody);
+
+  const opticLens = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.08), mats.sightGlow);
+  opticLens.position.set(0, 0.104, 0.08);
+  g.add(opticLens);
+
+  attachMuzzleFlash(g, 0.585, 0.064, 1.3);
+  finalizeWeaponShadows(g);
+  return g;
+}
+
+function createShotgunMesh(mats) {
+  const g = new THREE.Group();
+  g.name = 'Weapon_Shotgun';
+
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.1, 0.042), mats.polymer);
+  grip.position.set(0, -0.01, -0.01);
+  grip.rotation.x = -0.25;
+  g.add(grip);
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.058, 0.22), mats.darkSteel);
+  receiver.position.set(0, 0.054, 0.065);
+  g.add(receiver);
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.08, 0.18), mats.polymer);
+  stock.position.set(0, 0.038, -0.13);
+  g.add(stock);
+
+  const mainBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.38, 12), mats.gunmetal);
+  mainBarrel.rotation.x = Math.PI / 2;
+  mainBarrel.position.set(0, 0.07, 0.35);
+  g.add(mainBarrel);
+
+  const underTube = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.31, 10), mats.darkSteel);
+  underTube.rotation.x = Math.PI / 2;
+  underTube.position.set(0, 0.04, 0.31);
+  g.add(underTube);
+
+  const pump = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.14), mats.oliveGrip);
+  pump.position.set(0, 0.04, 0.28);
+  g.add(pump);
+
+  const reflexSight = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.018, 0.038), mats.sightGlow);
+  reflexSight.position.set(0, 0.092, 0.09);
+  g.add(reflexSight);
+
+  attachMuzzleFlash(g, 0.55, 0.07, 1.55);
+  finalizeWeaponShadows(g);
+  return g;
+}
+
+function buildFirearmRack(socketGroup) {
+  weaponMeshes.clear();
+  weaponMuzzleFlashes.length = 0;
+
+  weaponPivot = new THREE.Group();
+  weaponPivot.name = 'FirearmPivot';
+
+  const mats = createFirearmMaterials();
+  const pistol = createPistolMesh(mats);
+  const rifle = createRifleMesh(mats);
+  const shotgun = createShotgunMesh(mats);
+
+  weaponMeshes.set('pistol', pistol);
+  weaponMeshes.set('rifle', rifle);
+  weaponMeshes.set('shotgun', shotgun);
+
+  weaponPivot.add(pistol);
+  weaponPivot.add(rifle);
+  weaponPivot.add(shotgun);
+  socketGroup.add(weaponPivot);
+}
+
+function applyWeaponSocketTransform() {
+  if (!weaponSocketRight) return;
+  if (state.socketMode === 'BONE_RIGHT_HAND') {
+    weaponBasePos.set(0.005, 0.068, 0.002);
+    weaponBaseRot.set(Math.PI + 0.25, 0.0, 0.0);
+  } else {
+    weaponBasePos.set(-0.34, 0.92, 0.18);
+    weaponBaseRot.set(0.05, 0.0, 0.0);
+  }
+  weaponSocketRight.position.copy(weaponBasePos);
+  weaponSocketRight.rotation.copy(weaponBaseRot);
+}
+
+function setWeapon(type) {
+  const normalized = normalizeWeaponType(type);
+  const changed = state.weaponType !== normalized;
+  state.weaponType = normalized;
+  state.weaponVisible = normalized !== 'none';
+
+  for (const [key, mesh] of weaponMeshes.entries()) {
+    mesh.visible = state.weaponVisible && key === normalized;
+  }
+  if (!state.weaponVisible) {
+    for (const flash of weaponMuzzleFlashes) {
+      flash.visible = false;
+    }
+    state.muzzleFlashTimer = 0;
+  }
+
+  applyWeaponSocketTransform();
+
+  if (changed) {
+    console.log(`[DenzThreePOC][Weapon] Active weapon -> ${state.weaponType} (visible=${state.weaponVisible})`);
+    notifyHost('WEAPON_CHANGED', {
+      weaponType: state.weaponType,
+      visible: state.weaponVisible,
+      bone: state.rightHandBoneName,
+    });
+  }
+  return getWeaponInfo();
+}
+
+function hideWeapon() {
+  return setWeapon('none');
+}
+
+function showWeapon(type) {
+  const target = type ? normalizeWeaponType(type) : (state.weaponType === 'none' ? 'pistol' : state.weaponType);
+  return setWeapon(target === 'none' ? 'pistol' : target);
+}
+
+function cycleWeapon() {
+  const currentIdx = VALID_WEAPON_TYPES.indexOf(state.weaponType);
+  const nextType = VALID_WEAPON_TYPES[(currentIdx + 1) % VALID_WEAPON_TYPES.length];
+  return setWeapon(nextType);
+}
+
+function getWeaponInfo() {
+  return {
+    weaponType: state.weaponType,
+    visible: state.weaponVisible,
+    boneName: state.rightHandBoneName,
+    socketMode: state.socketMode,
+    supportedTypes: VALID_WEAPON_TYPES.slice(),
+  };
+}
+
+function triggerMuzzleFlashAndRecoil() {
+  if (!state.weaponVisible || state.weaponType === 'none') return;
+  state.muzzleFlashTimer = 0.09;
+  state.recoilAmount = state.weaponType === 'shotgun' ? 1.0 : (state.weaponType === 'rifle' ? 0.72 : 0.55);
+  for (const flash of weaponMuzzleFlashes) {
+    const parentActive = flash.parent && flash.parent.visible;
+    flash.visible = !!parentActive;
+    if (parentActive) {
+      flash.rotation.z = Math.random() * Math.PI * 2;
+    }
+  }
+}
+
+function handleGameEvent(eventName, payload) {
+  const evt = String(eventName || '').trim().toUpperCase();
+  if (evt === 'UNARMED' || evt === 'SAFE_ZONE' || evt === 'HIDE_WEAPON') {
+    return hideWeapon();
+  }
+  if (evt === 'BOSS_SPAWN' || evt === 'WORLD_BOSS' || evt === 'DRAGON_EVENT') {
+    return setWeapon(state.weaponType === 'none' || state.weaponType === 'pistol' ? 'rifle' : state.weaponType);
+  }
+  if (evt === 'COMBAT_ENGAGE' || evt === 'EQUIP_DEFAULT' || evt === 'SHOW_WEAPON') {
+    return showWeapon(payload && payload.weaponType ? payload.weaponType : 'pistol');
+  }
+  if (evt === 'SWITCH_WEAPON' && payload && payload.weaponType) {
+    return setWeapon(payload.weaponType);
+  }
+  return getWeaponInfo();
 }
 
 function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false) {
@@ -563,27 +851,22 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
+  const invScale = heroRoot.scale.x > 0.0001 ? (1.0 / heroRoot.scale.x) : 1.0;
   if (rightHandBone) {
-    weaponBasePos.set(0, 0.04, 0.02);
-    weaponBaseRot.set(0, 0, 0);
-    weaponSocketRight.position.copy(weaponBasePos);
-    weaponSocketRight.rotation.copy(weaponBaseRot);
+    weaponSocketRight.scale.setScalar(invScale);
     rightHandBone.add(weaponSocketRight);
     state.rightHandBoneName = rightHandBone.name;
     state.socketMode = 'BONE_RIGHT_HAND';
     state.socketReady = true;
     console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> bone "${rightHandBone.name}"`);
   } else {
-    weaponBasePos.set(-0.34, 0.82, 0.06);
-    weaponBaseRot.set(0.32, 0.0, -0.08);
-    weaponSocketRight.position.copy(weaponBasePos);
-    weaponSocketRight.rotation.copy(weaponBaseRot);
     heroMotionGroup.add(weaponSocketRight);
     state.rightHandBoneName = 'RightHand_StaticAnchor';
     state.socketMode = 'STATIC_ANCHOR';
     state.socketReady = true;
   }
-  weaponSocketRight.add(createTempWeaponAccessory());
+  buildFirearmRack(weaponSocketRight);
+  setWeapon(state.weaponType);
 
   state.heroStatus = 'HERO_GLB_READY';
   state.heroModelLabel = modelLabel;
@@ -829,6 +1112,8 @@ try {
         rightHandBone: state.rightHandBoneName,
         socketMode: state.socketMode,
         socketReady: state.socketReady,
+        weaponType: state.weaponType,
+        weaponVisible: state.weaponVisible,
         animationsCount: state.heroAnimations.length,
         activeAnimation: state.activeAnimName,
         activeAnimIndex: state.activeAnimIndex,
@@ -846,11 +1131,34 @@ try {
         rightHandBone: state.rightHandBoneName,
         socketMode: state.socketMode,
         weaponSocketName: weaponSocketRight ? weaponSocketRight.name : null,
+        weaponType: state.weaponType,
+        weaponVisible: state.weaponVisible,
         animations: state.heroAnimations,
         activeAnimation: state.activeAnimName,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
       };
+    },
+    setWeapon(type) {
+      return setWeapon(type);
+    },
+    equipWeapon(type) {
+      return setWeapon(type);
+    },
+    hideWeapon() {
+      return hideWeapon();
+    },
+    showWeapon(type) {
+      return showWeapon(type);
+    },
+    cycleWeapon() {
+      return cycleWeapon();
+    },
+    getWeaponInfo() {
+      return getWeaponInfo();
+    },
+    onGameEvent(eventName, payload) {
+      return handleGameEvent(eventName, payload);
     },
     playAnimation(name, loopOnce = false) {
       playHeroAnimation(name, 0.15, !!loopOnce);
@@ -893,20 +1201,25 @@ try {
       state.player.attackTimer = 0.45;
       const atkKey = findAnimKeyByKeywords(['attack', 'slash', 'swing', 'punch', 'hit', 'strike']);
       if (atkKey) playHeroAnimation(atkKey, 0.1, true);
+      triggerMuzzleFlashAndRecoil();
+      const range = !state.weaponVisible
+        ? 5.5
+        : (state.weaponType === 'rifle' ? 12.0 : (state.weaponType === 'pistol' ? 9.0 : 7.5));
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
-      if (d < 5.5) {
+      if (d < range) {
         state.monster.hitFlash = 0.25;
-        notifyHost('HIT_MONSTER', { distance: d });
+        notifyHost('HIT_MONSTER', { distance: d, weaponType: state.weaponType });
       } else {
-        notifyHost('ATTACK_SWING', { x: state.player.x, z: state.player.z });
+        notifyHost('ATTACK_SWING', { x: state.player.x, z: state.player.z, weaponType: state.weaponType });
       }
     },
     triggerSkill() {
       state.player.skillTimer = 0.65;
       const skillKey = findAnimKeyByKeywords(['skill', 'nova', 'special', 'attack', 'slash']);
       if (skillKey) playHeroAnimation(skillKey, 0.1, true);
+      triggerMuzzleFlashAndRecoil();
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
-      notifyHost('SKILL_NOVA', { hitMonster: d < 9.5 });
+      notifyHost('SKILL_NOVA', { hitMonster: d < 10.5, weaponType: state.weaponType });
     },
     triggerDefend() {
       state.player.defendTimer = 1.0;
@@ -920,7 +1233,16 @@ try {
       try {
         const w = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
         if (typeof w.monsterHp === 'number') state.monster.hp = w.monsterHp;
-        if (typeof w.bossActive === 'boolean') state.bossActive = w.bossActive;
+        if (typeof w.bossActive === 'boolean') {
+          const bossJustActivated = !state.bossActive && w.bossActive;
+          state.bossActive = w.bossActive;
+          if (bossJustActivated && state.weaponType === 'none') {
+            handleGameEvent('BOSS_SPAWN');
+          }
+        }
+        if (typeof w.weaponType === 'string') {
+          setWeapon(w.weaponType);
+        }
       } catch (e) {}
     }
   };
@@ -1065,6 +1387,20 @@ try {
       }
     }
 
+    if (state.muzzleFlashTimer > 0) {
+      state.muzzleFlashTimer = Math.max(0, state.muzzleFlashTimer - dt);
+      if (state.muzzleFlashTimer <= 0) {
+        for (const flash of weaponMuzzleFlashes) flash.visible = false;
+      }
+    }
+    if (weaponPivot) {
+      if (state.recoilAmount > 0) {
+        state.recoilAmount = Math.max(0, state.recoilAmount - dt * 7.5);
+      }
+      weaponPivot.position.z = -state.recoilAmount * 0.045;
+      weaponPivot.rotation.x = -state.recoilAmount * 0.16;
+    }
+
     if (gltfCrystalGroup) {
       gltfCrystalGroup.rotation.y += dt * 1.1;
       gltfCrystalGroup.position.y = 1.1 + Math.sin(now * 0.003) * 0.18;
@@ -1118,9 +1454,10 @@ try {
         const rigTag = state.heroHasRig
           ? `${state.heroBones.length} bones`
           : 'Static+Proc';
+        const weaponTag = state.weaponVisible ? state.weaponType.toUpperCase() : 'UNARMED';
         const animCountTag = state.heroAnimations.length > 0 ? ` • ${state.heroAnimations.length} clips` : '';
         const animTag = state.activeAnimName ? ` • [${state.activeAnimIndex}] ${state.activeAnimName}` : '';
-        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag}${state.socketReady ? ' + Socket' : ''}${animCountTag}${animTag})`;
+        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag} • ${weaponTag}${animCountTag}${animTag})`;
       }
       statusPill.textContent = `THREE.JS r${THREE.REVISION} • ${heroBadge} • ${state.cameraMode === 'FIRST_PERSON' ? 'FP' : 'TP'} • ${state.quality}`;
     }
