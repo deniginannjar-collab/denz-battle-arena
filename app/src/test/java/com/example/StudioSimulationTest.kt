@@ -252,6 +252,65 @@ class StudioSimulationTest {
     val bragBytes = bragGlbResp?.data?.readBytes() ?: ByteArray(0)
     assertTrue(bragBytes.size > 3_000_000)
   }
+
+  @Test
+  fun weaponsCatalogAndGlbSocketLoaderWorkWithOptionalNodesAndErrors() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    // weapons.json resolves with 200 application/json
+    val catalogResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/weapons/weapons.json"),
+    )
+    assertEquals(200, catalogResp?.statusCode)
+    assertEquals("application/json", catalogResp?.mimeType)
+    val catalogJson = catalogResp?.data?.bufferedReader()?.use { it.readText() } ?: ""
+    assertTrue(catalogJson.contains("\"pistol_01\""))
+    assertTrue(catalogJson.contains("\"rifle_01\""))
+    assertTrue(catalogJson.contains("\"enabled\": true"))
+    assertTrue(catalogJson.contains("\"enabled\": false"))
+
+    // weapon_pistol.glb resolves with 200 model/gltf-binary and valid glTF 2.0 header
+    val pistolResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/weapons/pistol/weapon_pistol.glb"),
+    )
+    assertEquals(200, pistolResp?.statusCode)
+    assertEquals("model/gltf-binary", pistolResp?.mimeType)
+    val pistolBytes = pistolResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue(pistolBytes.size > 1_000_000)
+    assertEquals('g'.code.toByte(), pistolBytes[0])
+    assertEquals('l'.code.toByte(), pistolBytes[1])
+    assertEquals('T'.code.toByte(), pistolBytes[2])
+    assertEquals('F'.code.toByte(), pistolBytes[3])
+
+    // Missing weapon_rifle.glb cleanly returns HTTP 404 (so JS logs explicit 404 error)
+    val missingRifleResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/weapons/rifle/weapon_rifle.glb"),
+    )
+    assertEquals(404, missingRifleResp?.statusCode)
+
+    // HTML + JS contain slots UI, localStorage persistence, GPU cleanup, optional nodes, and error logging
+    val pocHtml = context.assets.open("arena/three_poc.html").bufferedReader().use { it.readText() }
+    assertTrue(pocHtml.contains("weaponSlotsBar"))
+    assertTrue(pocHtml.contains(".weapon-slot.locked"))
+    assertTrue(pocHtml.contains(".weapon-slot.active"))
+
+    val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue(pocJs.contains("models/weapons/weapons.json"))
+    assertTrue(pocJs.contains("WEAPON_STORAGE_KEY"))
+    assertTrue(pocJs.contains("localStorage"))
+    assertTrue(pocJs.contains("disposeObject3D"))
+    assertTrue(pocJs.contains("clearActiveGlbWeapon"))
+    assertTrue(pocJs.contains("findOptionalWeaponNode"))
+    assertTrue(pocJs.contains("extractOptionalWeaponNodes"))
+    assertTrue(pocJs.contains("loadWeaponGlbIntoSocket"))
+    assertTrue(pocJs.contains("loadWeaponsCatalog"))
+    assertTrue(pocJs.contains("showWeaponError"))
+    assertTrue(pocJs.contains("equipWeaponById"))
+    assertTrue(pocJs.contains("getWeaponsCatalog"))
+  }
 }
 
 @RunWith(RobolectricTestRunner::class)

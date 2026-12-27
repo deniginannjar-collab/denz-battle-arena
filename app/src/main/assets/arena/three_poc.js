@@ -6,6 +6,16 @@ const loadingOverlay = document.getElementById('loadingOverlay');
 const loadingText = document.getElementById('loadingText');
 const errorBanner = document.getElementById('errorBanner');
 const statusPill = document.getElementById('statusPill');
+const weaponSlotsBar = document.getElementById('weaponSlotsBar');
+
+const ASSETS_BASE_URL = 'https://appassets.androidplatform.net/assets/';
+const WEAPONS_JSON_URL = `${ASSETS_BASE_URL}models/weapons/weapons.json`;
+const WEAPON_STORAGE_KEY = 'denz_selected_weapon_id';
+const WEAPON_TARGET_LENGTH_METERS = {
+  pistol: 0.24,
+  rifle: 0.72,
+  shotgun: 0.68,
+};
 
 const HERO_TARGET_HEIGHT_METERS = 1.78;
 const HERO_PRIMARY_CANDIDATES = [
@@ -45,6 +55,29 @@ function showError(msg) {
   if (loadingOverlay) loadingOverlay.classList.add('hidden');
   if (statusPill) statusPill.textContent = 'THREE.JS POC • ERROR';
   notifyHost('DIAG', { message: msg, error: true });
+}
+
+function showWeaponError(msg, detail = null) {
+  if (detail) {
+    console.error(`[DenzThreePOC][Weapons][ERROR] ${msg}`, detail);
+  } else {
+    console.error(`[DenzThreePOC][Weapons][ERROR] ${msg}`);
+  }
+  state.weaponLoadError = msg;
+  if (errorBanner) {
+    errorBanner.style.display = 'block';
+    errorBanner.textContent = msg;
+  }
+  notifyHost('DIAG', { message: msg, error: true, scope: 'WEAPONS' });
+}
+
+function clearWeaponError() {
+  if (!state.weaponLoadError) return;
+  state.weaponLoadError = null;
+  if (errorBanner && !state.weaponsCatalogError) {
+    errorBanner.style.display = 'none';
+    errorBanner.textContent = '';
+  }
 }
 
 function createProceduralEnvironment(webGlRenderer) {
@@ -227,6 +260,13 @@ const state = {
   socketReady: false,
   weaponType: 'pistol',
   weaponVisible: true,
+  activeWeaponId: null,
+  activeWeaponSource: 'PROCEDURAL',
+  activeWeaponNodesFound: { slide: null, trigger: null, magazine: null },
+  weaponsCatalog: [],
+  weaponsCatalogLoaded: false,
+  weaponsCatalogError: null,
+  weaponLoadError: null,
   muzzleFlashTimer: 0,
   recoilAmount: 0,
   recoilPosZ: 0,
@@ -385,6 +425,13 @@ let spectatorMixer = null;
 let spectatorAction = null;
 let weaponSocketRight = null;
 let weaponPivot = null;
+let weaponGlbLoader = null;
+let activeGlbWeaponGroup = null;
+let activeGlbWeaponId = null;
+let activeGlbWeaponFlash = null;
+let activeWeaponNodes = null;
+let weaponLoadToken = 0;
+const weaponBufferCache = new Map();
 let heroRightShoulderBone = null;
 let heroRightArmBone = null;
 let heroRightForeArmBone = null;
@@ -671,29 +718,536 @@ function applyWeaponSocketTransform() {
   weaponSocketRight.rotation.copy(weaponBaseRot);
 }
 
-function setWeapon(type) {
-  const normalized = normalizeWeaponType(type);
-  const changed = state.weaponType !== normalized;
+function readSavedWeaponId() {
+  try {
+    return window.localStorage ? window.localStorage.getItem(WEAPON_STORAGE_KEY) : null;
+  } catch (e) {
+    console.warn('[DenzThreePOC][Weapons] localStorage tidak tersedia untuk membaca pilihan senjata:', e);
+    return null;
+  }
+}
+
+function saveSelectedWeaponId(weaponId) {
+  try {
+    if (!window.localStorage) return;
+    if (weaponId) {
+      window.localStorage.setItem(WEAPON_STORAGE_KEY, String(weaponId));
+    } else {
+      window.localStorage.removeItem(WEAPON_STORAGE_KEY);
+    }
+  } catch (e) {
+    console.warn('[DenzThreePOC][Weapons] localStorage gagal menyimpan pilihan senjata:', e);
+  }
+}
+
+function disposeMaterialResources(material) {
+  if (!material) return;
+  const texKeys = [
+    'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
+    'emissiveMap', 'alphaMap', 'bumpMap', 'displacementMap', 'envMap',
+    'specularMap', 'lightMap',
+  ];
+  for (const k of texKeys) {
+    const tex = material[k];
+    if (tex && typeof tex.dispose === 'function') {
+      tex.dispose();
+    }
+  }
+  if (typeof material.dispose === 'function') {
+    material.dispose();
+  }
+}
+
+function disposeObject3D(root) {
+  if (!root) return;
+  if (root.parent) {
+    root.parent.remove(root);
+  }
+  root.traverse((obj) => {
+    if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) disposeMaterialResources(m);
+      } else {
+        disposeMaterialResources(obj.material);
+      }
+    }
+  });
+}
+
+function clearActiveGlbWeapon() {
+  if (activeGlbWeaponFlash) {
+    const idx = weaponMuzzleFlashes.indexOf(activeGlbWeaponFlash);
+    if (idx !== -1) weaponMuzzleFlashes.splice(idx, 1);
+    activeGlbWeaponFlash = null;
+  }
+  if (activeGlbWeaponGroup) {
+    disposeObject3D(activeGlbWeaponGroup);
+    activeGlbWeaponGroup = null;
+  }
+  activeGlbWeaponId = null;
+  activeWeaponNodes = null;
+  state.activeWeaponNodesFound = { slide: null, trigger: null, magazine: null };
+}
+
+function findOptionalWeaponNode(root, requestedName, fallbackNames = []) {
+  if (!root) return null;
+  const candidates = [requestedName, ...fallbackNames]
+    .map((n) => (n == null ? '' : String(n).trim()))
+    .filter(Boolean);
+  if (!candidates.length) return null;
+
+  for (const candidate of candidates) {
+    const direct = root.getObjectByName(candidate);
+    if (direct) return direct;
+  }
+
+  let ciExact = null;
+  let ciPartial = null;
+  const lowered = candidates.map((c) => c.toLowerCase());
+  root.traverse((obj) => {
+    const objName = String(obj.name || '').trim().toLowerCase();
+    if (!objName) return;
+    if (!ciExact && lowered.includes(objName)) {
+      ciExact = obj;
+    } else if (!ciPartial && lowered.some((c) => c.length >= 3 && objName.includes(c))) {
+      ciPartial = obj;
+    }
+  });
+  return ciExact || ciPartial || null;
+}
+
+function extractOptionalWeaponNodes(modelScene, nodeSpec, modelScale) {
+  const spec = nodeSpec && typeof nodeSpec === 'object' ? nodeSpec : {};
+  const slideNode = findOptionalWeaponNode(modelScene, spec.slide, ['slide', 'bolt', 'charging_handle', 'action']);
+  const triggerNode = findOptionalWeaponNode(modelScene, spec.trigger, ['trigger']);
+  const magazineNode = findOptionalWeaponNode(modelScene, spec.magazine, ['mag', 'magazine', 'clip']);
+
+  const safeScale = Math.max(0.0001, Number(modelScale) || 1.0);
+  const extracted = {
+    slide: slideNode,
+    trigger: triggerNode,
+    magazine: magazineNode,
+    slideBasePos: slideNode ? slideNode.position.clone() : null,
+    triggerBaseRot: triggerNode ? triggerNode.rotation.clone() : null,
+    magazineBasePos: magazineNode ? magazineNode.position.clone() : null,
+    slideRecoilDist: 0.03 / safeScale,
+  };
+
+  state.activeWeaponNodesFound = {
+    slide: slideNode ? slideNode.name : null,
+    trigger: triggerNode ? triggerNode.name : null,
+    magazine: magazineNode ? magazineNode.name : null,
+  };
+
+  const missing = [];
+  if (!slideNode) missing.push('slide/bolt');
+  if (!triggerNode) missing.push('trigger');
+  if (!magazineNode) missing.push('magazine');
+  if (missing.length) {
+    console.info(`[DenzThreePOC][Weapons] Node opsional tidak ditemukan (dilewati aman): ${missing.join(', ')}`);
+  }
+  return extracted;
+}
+
+function normalizeWeaponGlbTransform(modelScene, weaponType) {
+  const wrapper = new THREE.Group();
+  wrapper.name = `WeaponGLB_${weaponType}`;
+  const orientGroup = new THREE.Group();
+  orientGroup.name = 'WeaponGLBOrient';
+  orientGroup.add(modelScene);
+
+  modelScene.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(modelScene);
+  const rawSize = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+
+  // Align barrel axis along +Z (some OBJ/GLB rifles export along X)
+  if (rawSize.x > rawSize.z * 1.15 && rawSize.x > rawSize.y) {
+    orientGroup.rotation.y = -Math.PI / 2;
+    orientGroup.updateMatrixWorld(true);
+  }
+
+  const orientedBox = new THREE.Box3().setFromObject(orientGroup);
+  const orientedSize = new THREE.Vector3();
+  orientedBox.getSize(orientedSize);
+  const longestAxis = Math.max(0.001, orientedSize.x, orientedSize.y, orientedSize.z);
+  const targetLen = WEAPON_TARGET_LENGTH_METERS[weaponType] || 0.3;
+  const scaleFactor = targetLen / longestAxis;
+  orientGroup.scale.setScalar(scaleFactor);
+  orientGroup.updateMatrixWorld(true);
+
+  const scaledBox = new THREE.Box3().setFromObject(orientGroup);
+  const center = new THREE.Vector3();
+  scaledBox.getCenter(center);
+  const scaledSize = new THREE.Vector3();
+  scaledBox.getSize(scaledSize);
+
+  // Place grip slightly behind center so the barrel projects forward (+Z) out of the hand socket
+  orientGroup.position.x -= center.x;
+  orientGroup.position.y -= center.y - scaledSize.y * 0.14;
+  orientGroup.position.z -= scaledBox.min.z + scaledSize.z * (weaponType === 'pistol' ? 0.24 : 0.34);
+  orientGroup.updateMatrixWorld(true);
+
+  const finalBox = new THREE.Box3().setFromObject(orientGroup);
+  wrapper.add(orientGroup);
+
+  const muzzleTipZ = finalBox.max.z + 0.015;
+  const muzzleTipY = finalBox.max.y * 0.72 + finalBox.min.y * 0.28;
+  return { wrapper, muzzleTipZ, muzzleTipY, scaleFactor };
+}
+
+function resolveWeaponAssetUrl(modelPath) {
+  const clean = String(modelPath || '').trim();
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `${ASSETS_BASE_URL}${clean.replace(/^\/+/, '')}`;
+}
+
+function resolveCatalogEntry(idOrType) {
+  const key = String(idOrType || '').trim().toLowerCase();
+  if (!key || key === 'none' || key === 'unarmed' || key === 'kosong') return null;
+  const byId = state.weaponsCatalog.find((w) => w.id.toLowerCase() === key);
+  if (byId) return byId;
+  return state.weaponsCatalog.find((w) => w.type.toLowerCase() === key && w.enabled) ||
+    state.weaponsCatalog.find((w) => w.type.toLowerCase() === key) ||
+    null;
+}
+
+function showProceduralWeaponFallback(normalizedType) {
+  for (const [key, mesh] of weaponMeshes.entries()) {
+    mesh.visible = state.weaponVisible && key === normalizedType;
+  }
+  state.activeWeaponSource = state.weaponVisible ? 'PROCEDURAL_FALLBACK' : 'NONE';
+}
+
+function renderWeaponSlotsBar() {
+  if (!weaponSlotsBar) return;
+  weaponSlotsBar.innerHTML = '';
+  if (!state.weaponsCatalog.length) return;
+
+  for (const entry of state.weaponsCatalog) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'weapon-slot';
+    btn.dataset.weaponId = entry.id;
+    btn.dataset.weaponType = entry.type;
+    btn.setAttribute('role', 'tab');
+
+    const isLocked = !entry.enabled;
+    const isActive = state.weaponVisible && (
+      state.activeWeaponId === entry.id ||
+      (!state.activeWeaponId && state.weaponType === entry.type)
+    );
+
+    if (isLocked) {
+      btn.classList.add('locked');
+      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('aria-selected', 'false');
+    } else if (isActive) {
+      btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
+    } else {
+      btn.setAttribute('aria-selected', 'false');
+    }
+
+    const dot = document.createElement('span');
+    dot.className = 'slot-type-dot';
+    btn.appendChild(dot);
+
+    const label = document.createElement('span');
+    label.textContent = entry.name || entry.type.toUpperCase();
+    btn.appendChild(label);
+
+    if (isLocked) {
+      const badge = document.createElement('span');
+      badge.className = 'slot-lock-badge';
+      badge.textContent = 'LOCKED';
+      btn.appendChild(badge);
+    }
+
+    btn.addEventListener('click', () => {
+      if (isLocked) return;
+      saveSelectedWeaponId(entry.id);
+      equipWeaponById(entry.id, { fromSlotClick: true });
+    });
+
+    weaponSlotsBar.appendChild(btn);
+  }
+}
+
+async function fetchWeaponGlbBuffer(entry, url) {
+  if (weaponBufferCache.has(url)) {
+    return weaponBufferCache.get(url);
+  }
+  let res;
+  try {
+    res = await fetch(url, { cache: 'no-cache' });
+  } catch (netErr) {
+    throw new Error(`Network fetch gagal untuk GLB senjata "${entry.id}" (${url}): ${netErr && netErr.message ? netErr.message : String(netErr)}`);
+  }
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} (${res.statusText || 'Not Found'}) saat memuat GLB senjata "${entry.id}" dari ${url}`);
+  }
+  const buffer = await res.arrayBuffer();
+  if (!buffer || buffer.byteLength < 12) {
+    throw new Error(`File GLB senjata "${entry.id}" kosong atau tidak valid (${buffer ? buffer.byteLength : 0} bytes): ${url}`);
+  }
+  // Cache up to 4 raw buffers so re-equipping feels instant while old GPU meshes stay disposed.
+  if (weaponBufferCache.size >= 4) {
+    const oldestKey = weaponBufferCache.keys().next().value;
+    weaponBufferCache.delete(oldestKey);
+  }
+  weaponBufferCache.set(url, buffer);
+  return buffer;
+}
+
+async function loadWeaponGlbIntoSocket(entry) {
+  if (!entry || !entry.modelPath) return false;
+  if (!weaponPivot || !weaponGlbLoader) {
+    // Hero rig/socket not yet mounted; state.activeWeaponId is remembered and loaded once socket is ready.
+    return false;
+  }
+
+  const token = ++weaponLoadToken;
+  const normalizedType = normalizeWeaponType(entry.type);
+  const url = resolveWeaponAssetUrl(entry.modelPath);
+
+  // Dispose and remove previous weapon GLB before mounting the new one
+  clearActiveGlbWeapon();
+  for (const mesh of weaponMeshes.values()) mesh.visible = false;
+
+  let buffer;
+  try {
+    buffer = await fetchWeaponGlbBuffer(entry, url);
+  } catch (fetchErr) {
+    if (token !== weaponLoadToken) return false;
+    showWeaponError(fetchErr.message || String(fetchErr), fetchErr);
+    showProceduralWeaponFallback(normalizedType);
+    return false;
+  }
+
+  if (token !== weaponLoadToken) return false;
+
+  return new Promise((resolve) => {
+    weaponGlbLoader.parse(
+      buffer.slice(0),
+      '',
+      (gltf) => {
+        if (token !== weaponLoadToken) {
+          disposeObject3D(gltf.scene);
+          resolve(false);
+          return;
+        }
+        try {
+          clearActiveGlbWeapon();
+          for (const mesh of weaponMeshes.values()) mesh.visible = false;
+
+          const modelScene = gltf.scene;
+          modelScene.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              if (child.material && child.material.envMapIntensity !== undefined) {
+                child.material.envMapIntensity = 0.95;
+              }
+            }
+          });
+
+          const { wrapper, muzzleTipZ, muzzleTipY, scaleFactor } = normalizeWeaponGlbTransform(modelScene, normalizedType);
+          attachMuzzleFlash(wrapper, muzzleTipZ, muzzleTipY, normalizedType === 'shotgun' ? 1.45 : (normalizedType === 'rifle' ? 1.25 : 0.85));
+          activeGlbWeaponFlash = weaponMuzzleFlashes[weaponMuzzleFlashes.length - 1] || null;
+          finalizeWeaponShadows(wrapper);
+
+          activeWeaponNodes = extractOptionalWeaponNodes(modelScene, entry.nodes, scaleFactor);
+          activeGlbWeaponGroup = wrapper;
+          activeGlbWeaponId = entry.id;
+          weaponPivot.add(wrapper);
+
+          state.activeWeaponId = entry.id;
+          state.activeWeaponSource = 'GLB';
+          clearWeaponError();
+          console.log(
+            `[DenzThreePOC][Weapons] GLB dimuat "${entry.id}" (${entry.name}) -> scale=${scaleFactor.toFixed(4)}, nodes=${JSON.stringify(state.activeWeaponNodesFound)}`
+          );
+          renderWeaponSlotsBar();
+          notifyHost('WEAPON_CHANGED', {
+            weaponId: entry.id,
+            weaponType: state.weaponType,
+            visible: state.weaponVisible,
+            source: 'GLB',
+            nodes: { ...state.activeWeaponNodesFound },
+            bone: state.rightHandBoneName,
+            boneFormat: state.rightHandBoneFormat,
+          });
+          resolve(true);
+        } catch (mountErr) {
+          showWeaponError(
+            `Gagal memasang GLB senjata "${entry.id}" ke socket tangan: ${mountErr && mountErr.message ? mountErr.message : String(mountErr)}`,
+            mountErr
+          );
+          showProceduralWeaponFallback(normalizedType);
+          resolve(false);
+        }
+      },
+      (parseErr) => {
+        if (token !== weaponLoadToken) {
+          resolve(false);
+          return;
+        }
+        const errText = parseErr && parseErr.message ? parseErr.message : String(parseErr);
+        showWeaponError(`GLTFLoader parse gagal untuk senjata "${entry.id}" (${url}): ${errText}`, parseErr);
+        showProceduralWeaponFallback(normalizedType);
+        resolve(false);
+      }
+    );
+  });
+}
+
+async function loadWeaponsCatalog() {
+  let res;
+  try {
+    res = await fetch(WEAPONS_JSON_URL, { cache: 'no-cache' });
+  } catch (netErr) {
+    state.weaponsCatalogError = `Gagal fetch weapons.json (${WEAPONS_JSON_URL}): ${netErr && netErr.message ? netErr.message : String(netErr)}`;
+    showWeaponError(state.weaponsCatalogError, netErr);
+    return [];
+  }
+
+  if (!res.ok) {
+    state.weaponsCatalogError = `Gagal memuat weapons.json (HTTP ${res.status} ${res.statusText || 'Not Found'}): ${WEAPONS_JSON_URL}`;
+    showWeaponError(state.weaponsCatalogError);
+    return [];
+  }
+
+  let parsed;
+  try {
+    const rawText = await res.text();
+    parsed = JSON.parse(rawText);
+  } catch (parseErr) {
+    state.weaponsCatalogError = `JSON parse error pada weapons.json (${WEAPONS_JSON_URL}): ${parseErr && parseErr.message ? parseErr.message : String(parseErr)}`;
+    showWeaponError(state.weaponsCatalogError, parseErr);
+    return [];
+  }
+
+  if (!Array.isArray(parsed)) {
+    state.weaponsCatalogError = 'Format weapons.json tidak valid: root harus berupa array daftar senjata.';
+    showWeaponError(state.weaponsCatalogError);
+    return [];
+  }
+
+  state.weaponsCatalogError = null;
+  state.weaponsCatalog = parsed
+    .filter((item) => item && typeof item === 'object' && item.id)
+    .map((item) => ({
+      id: String(item.id),
+      name: String(item.name || item.id),
+      type: normalizeWeaponType(item.type || item.id),
+      modelPath: String(item.modelPath || ''),
+      enabled: item.enabled === true,
+      nodes: item.nodes && typeof item.nodes === 'object' ? item.nodes : {},
+      credits: String(item.credits || ''),
+    }));
+  state.weaponsCatalogLoaded = true;
+
+  const savedId = readSavedWeaponId();
+  const savedEntry = savedId ? state.weaponsCatalog.find((w) => w.id === savedId && w.enabled) : null;
+  const firstEnabled = state.weaponsCatalog.find((w) => w.enabled) || null;
+  const initialEntry = savedEntry || firstEnabled;
+
+  if (initialEntry) {
+    state.activeWeaponId = initialEntry.id;
+    state.weaponType = normalizeWeaponType(initialEntry.type);
+    state.weaponVisible = state.weaponType !== 'none';
+    saveSelectedWeaponId(initialEntry.id);
+    if (weaponPivot && weaponGlbLoader) {
+      loadWeaponGlbIntoSocket(initialEntry);
+    }
+  } else {
+    console.warn('[DenzThreePOC][Weapons] Tidak ada senjata dengan enabled:true di weapons.json');
+  }
+
+  renderWeaponSlotsBar();
+  notifyHost('WEAPONS_CATALOG', {
+    count: state.weaponsCatalog.length,
+    selectedId: state.activeWeaponId,
+    items: state.weaponsCatalog.map((w) => ({ id: w.id, name: w.name, type: w.type, enabled: w.enabled })),
+  });
+  return state.weaponsCatalog;
+}
+
+function equipWeaponById(weaponId, options = {}) {
+  const entry = state.weaponsCatalog.find((w) => w.id === String(weaponId || '').trim());
+  if (!entry) {
+    showWeaponError(`ID senjata "${weaponId}" tidak ditemukan di weapons.json`);
+    return getWeaponInfo();
+  }
+  if (!entry.enabled) {
+    console.warn(`[DenzThreePOC][Weapons] Senjata "${entry.id}" terkunci (enabled: false).`);
+    return getWeaponInfo();
+  }
+  return setWeapon(entry.id, { ...options, persist: true });
+}
+
+function setWeapon(typeOrId, options = {}) {
+  const catalogEntry = resolveCatalogEntry(typeOrId);
+  const isExactCatalogId = !!(catalogEntry && String(typeOrId || '').trim().toLowerCase() === catalogEntry.id.toLowerCase());
+  if (isExactCatalogId && !catalogEntry.enabled && options.fromSlotClick) {
+    console.warn(`[DenzThreePOC][Weapons] Slot "${catalogEntry.id}" terkunci (enabled: false).`);
+    return getWeaponInfo();
+  }
+
+  const normalized = catalogEntry && isExactCatalogId
+    ? normalizeWeaponType(catalogEntry.type)
+    : normalizeWeaponType(typeOrId);
+  const nextId = (normalized !== 'none' && catalogEntry && catalogEntry.enabled && catalogEntry.type === normalized)
+    ? catalogEntry.id
+    : null;
+
+  const changed = state.weaponType !== normalized || state.activeWeaponId !== nextId;
   state.weaponType = normalized;
   state.weaponVisible = normalized !== 'none';
+  state.activeWeaponId = nextId;
 
-  for (const [key, mesh] of weaponMeshes.entries()) {
-    mesh.visible = state.weaponVisible && key === normalized;
+  if (options.persist !== false && nextId) {
+    saveSelectedWeaponId(nextId);
   }
+
   if (!state.weaponVisible) {
-    for (const flash of weaponMuzzleFlashes) {
-      flash.visible = false;
-    }
+    weaponLoadToken++;
+    clearActiveGlbWeapon();
+    for (const mesh of weaponMeshes.values()) mesh.visible = false;
+    for (const flash of weaponMuzzleFlashes) flash.visible = false;
     state.muzzleFlashTimer = 0;
+    state.activeWeaponSource = 'NONE';
+  } else if (catalogEntry && catalogEntry.enabled && catalogEntry.modelPath && catalogEntry.type === normalized) {
+    if (activeGlbWeaponId !== catalogEntry.id || !activeGlbWeaponGroup) {
+      loadWeaponGlbIntoSocket(catalogEntry);
+    } else {
+      for (const mesh of weaponMeshes.values()) mesh.visible = false;
+      activeGlbWeaponGroup.visible = true;
+      state.activeWeaponSource = 'GLB';
+    }
+  } else {
+    weaponLoadToken++;
+    clearActiveGlbWeapon();
+    showProceduralWeaponFallback(normalized);
   }
 
   applyWeaponSocketTransform();
+  renderWeaponSlotsBar();
 
   if (changed) {
-    console.log(`[DenzThreePOC][Weapon] Active weapon -> ${state.weaponType} (visible=${state.weaponVisible})`);
+    console.log(`[DenzThreePOC][Weapon] Active weapon -> ${state.weaponType} (id=${state.activeWeaponId || 'procedural'}, visible=${state.weaponVisible})`);
     notifyHost('WEAPON_CHANGED', {
+      weaponId: state.activeWeaponId,
       weaponType: state.weaponType,
       visible: state.weaponVisible,
+      source: state.activeWeaponSource,
+      nodes: { ...state.activeWeaponNodesFound },
       bone: state.rightHandBoneName,
       boneFormat: state.rightHandBoneFormat,
     });
@@ -702,7 +1256,7 @@ function setWeapon(type) {
 }
 
 function hideWeapon() {
-  return setWeapon('none');
+  return setWeapon('none', { persist: false });
 }
 
 function showWeapon(type) {
@@ -718,8 +1272,14 @@ function cycleWeapon() {
 
 function getWeaponInfo() {
   return {
+    weaponId: state.activeWeaponId,
     weaponType: state.weaponType,
     visible: state.weaponVisible,
+    source: state.activeWeaponSource,
+    nodes: { ...state.activeWeaponNodesFound },
+    catalogCount: state.weaponsCatalog.length,
+    catalogError: state.weaponsCatalogError,
+    loadError: state.weaponLoadError,
     boneName: state.rightHandBoneName,
     boneFormat: state.rightHandBoneFormat,
     supportedBoneFormats: ['mixamorig:RightHand', 'RightHand'],
@@ -1292,7 +1852,11 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     state.socketReady = true;
   }
   buildFirearmRack(weaponSocketRight);
-  setWeapon(state.weaponType);
+  if (state.activeWeaponId && state.weaponsCatalogLoaded) {
+    setWeapon(state.activeWeaponId, { persist: false });
+  } else {
+    setWeapon(state.weaponType, { persist: false });
+  }
 
   state.heroStatus = 'HERO_GLB_READY';
   state.heroModelLabel = modelLabel;
@@ -1391,6 +1955,8 @@ try {
 
   if (loadingText) loadingText.textContent = 'MEMUAT SOLDIER_SF.GLB & GLTFLOADER...';
   const loader = new GLTFLoader();
+  weaponGlbLoader = loader;
+  loadWeaponsCatalog();
   const glbBuffer = createTestRuneCrystalGlbBuffer();
   loader.parse(
     glbBuffer,
@@ -1696,6 +2262,15 @@ try {
     },
     equipWeapon(type) {
       return setWeapon(type);
+    },
+    equipWeaponById(id) {
+      return equipWeaponById(id);
+    },
+    getWeaponsCatalog() {
+      return state.weaponsCatalog.map((w) => ({ ...w }));
+    },
+    reloadWeaponsCatalog() {
+      return loadWeaponsCatalog();
     },
     hideWeapon() {
       return hideWeapon();
@@ -2117,6 +2692,16 @@ try {
     if (weaponPivot) {
       weaponPivot.position.z = state.recoilPosZ * 0.72;
       weaponPivot.rotation.x = state.recoilPitchX * 1.05;
+    }
+    if (activeWeaponNodes) {
+      if (activeWeaponNodes.slide && activeWeaponNodes.slideBasePos) {
+        activeWeaponNodes.slide.position.z =
+          activeWeaponNodes.slideBasePos.z - state.recoilAmount * activeWeaponNodes.slideRecoilDist;
+      }
+      if (activeWeaponNodes.trigger && activeWeaponNodes.triggerBaseRot) {
+        activeWeaponNodes.trigger.rotation.x =
+          activeWeaponNodes.triggerBaseRot.x + state.recoilAmount * 0.28;
+      }
     }
 
     if (gltfCrystalGroup) {
