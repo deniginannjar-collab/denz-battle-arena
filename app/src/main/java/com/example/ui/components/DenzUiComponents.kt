@@ -5,10 +5,12 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,15 +52,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GraphicsQuality
 import com.example.domain.model.PlayerEntity
@@ -339,56 +346,104 @@ fun VirtualJoystick(
   onMove: (Float, Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val maxRadiusPx = 72f
+  val density = LocalDensity.current
+  val maxRadiusPx = remember(density) { with(density) { 36.dp.toPx() } }
   var knobOffset by remember { mutableStateOf(Offset.Zero) }
+  var isDragging by remember { mutableStateOf(false) }
 
   Box(
     modifier =
       modifier
-        .size(116.dp)
+        .size(120.dp)
         .testTag("virtual_joystick")
         .clip(CircleShape)
-        .background(DenzDeepSpace.copy(alpha = 0.55f))
-        .border(1.5.dp, DenzNeonCyan.copy(alpha = 0.65f), CircleShape)
-        .pointerInput(Unit) {
-          detectDragGestures(
-            onDragEnd = {
-              knobOffset = Offset.Zero
-              onMove(0f, 0f)
-            },
-            onDragCancel = {
-              knobOffset = Offset.Zero
-              onMove(0f, 0f)
-            },
-            onDrag = { change, dragAmount ->
-              change.consume()
-              val next = knobOffset + dragAmount
-              val dist = hypot(next.x, next.y)
-              knobOffset =
+        .background(Color.Black.copy(alpha = 0.28f))
+        .pointerInput(maxRadiusPx) {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val activePointerId = down.id
+            val center = Offset(size.width / 2f, size.height / 2f)
+            isDragging = true
+
+            fun applyPosition(pos: Offset) {
+              val delta = pos - center
+              val dist = hypot(delta.x, delta.y)
+              val clamped =
                 if (dist > maxRadiusPx) {
-                  Offset(next.x / dist * maxRadiusPx, next.y / dist * maxRadiusPx)
+                  Offset(delta.x / dist * maxRadiusPx, delta.y / dist * maxRadiusPx)
                 } else {
-                  next
+                  delta
                 }
+              knobOffset = clamped
               onMove(
-                (knobOffset.x / maxRadiusPx).coerceIn(-1f, 1f),
-                (-knobOffset.y / maxRadiusPx).coerceIn(-1f, 1f),
+                (clamped.x / maxRadiusPx).coerceIn(-1f, 1f),
+                (-clamped.y / maxRadiusPx).coerceIn(-1f, 1f),
               )
-            },
-          )
+            }
+
+            applyPosition(down.position)
+            down.consume()
+
+            while (true) {
+              val event = awaitPointerEvent()
+              val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
+              if (!change.pressed) {
+                change.consume()
+                break
+              }
+              applyPosition(change.position)
+              change.consume()
+            }
+
+            isDragging = false
+            knobOffset = Offset.Zero
+            onMove(0f, 0f)
+          }
         },
     contentAlignment = Alignment.Center,
   ) {
+    // Uploaded joystick base ring has solid artwork in ~75.8% of its 2048x2048 canvas.
+    Image(
+      painter = painterResource(id = R.drawable.bg_hud_joystick_base),
+      contentDescription = "Analog Joystick",
+      contentScale = ContentScale.Fit,
+      alpha = if (isDragging) 0.96f else 0.78f,
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            scaleX = 1.32f
+            scaleY = 1.32f
+          },
+    )
+
+    // Tactical glass knob fallback (ic_hud_joystick_knob.png is not yet uploaded to res/drawable/).
     Box(
       modifier =
         Modifier.offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
           .size(44.dp)
           .clip(CircleShape)
           .background(
-            Brush.radialGradient(listOf(DenzNeonCyan, DenzElectricPurple))
+            Brush.radialGradient(
+              listOf(
+                Color.White.copy(alpha = if (isDragging) 0.62f else 0.44f),
+                Color(0xFF1F2B28).copy(alpha = if (isDragging) 0.72f else 0.56f),
+              )
+            )
           )
-          .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-    )
+          .border(
+            width = if (isDragging) 1.8.dp else 1.2.dp,
+            color = if (isDragging) DenzGold.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.72f),
+            shape = CircleShape,
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(10.dp)
+            .clip(CircleShape)
+            .background(if (isDragging) DenzGold else Color.White.copy(alpha = 0.85f))
+      )
+    }
   }
 }
 
@@ -439,6 +494,10 @@ class ArenaWebController {
 
   fun triggerEmote() {
     eval("window.DenzArena && window.DenzArena.triggerEmote && window.DenzArena.triggerEmote()")
+  }
+
+  fun triggerRevive() {
+    eval("window.DenzArena && window.DenzArena.triggerRevive && window.DenzArena.triggerRevive()")
   }
 
   fun reloadArena(url: String = ArenaWebAssetResolver.LEGACY_ASSET_URL) {

@@ -274,38 +274,82 @@ class ArenaLandscapeUiTest {
     val vm = StudioViewModel()
     composeRule.setContent {
       DenzLiveStudioTheme {
+        val state = vm.uiState.value
         Box(modifier = Modifier.fillMaxSize()) {
           BattleArenaScreen(
-            state = vm.uiState.value,
+            state = state,
             viewModel = vm,
             onExitArena = {},
           )
         }
       }
     }
-    composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_arena_emote").assertIsDisplayed()
+    // Top bar: radar, compass, camera, zoom, settings, pause, end
+    composeRule.onNodeWithTag("arena_hud_radar").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_hud_compass").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_camera_switch").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_camera_zoom").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_settings_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_pause_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_exit_to_studio").assertIsDisplayed()
+
+    // Bottom controls: joystick, weapon slots, tactical actions, Nova, Defend, Fire
+    composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_weapon_slot_pistol").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_weapon_slot_rifle").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_weapon_slot_shotgun").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_weapon_slot_none").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_revive").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_backpack").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_use_elixir").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_interact").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_jump").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_defend").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
+
+    // Weapon slot switching
+    assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
+    composeRule.onNodeWithTag("arena_weapon_slot_rifle").performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
+    composeRule.onNodeWithTag("arena_weapon_slot_none").performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
+
+    // Camera switch & zoom
+    composeRule.onNodeWithTag("arena_camera_switch").performClick()
+    assertEquals(CameraMode.FIRST_PERSON, vm.uiState.value.cameraMode)
+    composeRule.onNodeWithTag("arena_camera_zoom").performClick()
+
+    // Backpack dialog opens cleanly
+    composeRule.onNodeWithTag("btn_arena_backpack").performClick()
+    composeRule.onNodeWithTag("arena_backpack_dialog").assertIsDisplayed()
+    composeRule.onNodeWithText("Tutup").performClick()
+
+    // Settings dialog exposes GFX, Engine toggle, and Emote
+    composeRule.onNodeWithTag("arena_settings_button").performClick()
+    composeRule.onNodeWithTag("arena_settings_dialog").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_graphics_cycle").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_engine_toggle").assertIsDisplayed()
-    composeRule.onNodeWithTag("arena_weapon_cycle").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_emote").assertIsDisplayed()
 
     assertEquals(com.example.domain.model.RendererEngine.LEGACY, vm.uiState.value.rendererEngine)
     composeRule.onNodeWithTag("arena_engine_toggle").performClick()
     assertEquals(com.example.domain.model.RendererEngine.THREE_POC, vm.uiState.value.rendererEngine)
 
-    assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
-    composeRule.onNodeWithTag("arena_weapon_cycle").performClick()
-    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
-
-    composeRule.onNodeWithTag("arena_camera_switch").performClick()
-    assertEquals(CameraMode.FIRST_PERSON, vm.uiState.value.cameraMode)
-    composeRule.onNodeWithTag("arena_camera_zoom").performClick()
     composeRule.onNodeWithTag("arena_graphics_cycle").performClick()
     assertEquals(com.example.domain.model.GraphicsQuality.HIGH, vm.uiState.value.graphicsQuality)
+  }
+
+  @Test
+  fun yawToHeadingMapsThreeJsDirectionsCorrectly() {
+    assertEquals(0f, com.example.ui.studio.yawToHeadingDegrees(kotlin.math.PI.toFloat()), 0.5f)
+    assertEquals(90f, com.example.ui.studio.yawToHeadingDegrees((kotlin.math.PI / 2.0).toFloat()), 0.5f)
+    assertEquals(180f, com.example.ui.studio.yawToHeadingDegrees(0f), 0.5f)
+    assertEquals(270f, com.example.ui.studio.yawToHeadingDegrees((-kotlin.math.PI / 2.0).toFloat()), 0.5f)
+    assertEquals("N", com.example.ui.studio.headingCardinal(0f))
+    assertEquals("E", com.example.ui.studio.headingCardinal(90f))
+    assertEquals("S", com.example.ui.studio.headingCardinal(180f))
+    assertEquals("W", com.example.ui.studio.headingCardinal(270f))
   }
 
   @Test

@@ -29,10 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.GpsFixed
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,8 +40,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,28 +57,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.domain.model.ArenaWeaponType
+import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GraphicsQuality
-import com.example.domain.model.RendererEngine
+import com.example.domain.model.SessionStatus
 import com.example.domain.model.StudioUiState
 import com.example.ui.StudioViewModel
 import com.example.ui.components.Arena3DWebView
 import com.example.ui.components.ArenaWebController
 import com.example.ui.components.DenzGlassCard
-import com.example.ui.components.DenzStatusChip
 import com.example.ui.components.VirtualJoystick
 import com.example.ui.theme.DenzCrimson
 import com.example.ui.theme.DenzDeepSpace
-import com.example.ui.theme.DenzElectricPurple
 import com.example.ui.theme.DenzEmerald
 import com.example.ui.theme.DenzGlassBorder
 import com.example.ui.theme.DenzGold
-import com.example.ui.theme.DenzNavyElevated
 import com.example.ui.theme.DenzNeonCyan
-import com.example.ui.theme.DenzTextMuted
 import com.example.ui.theme.DenzTextPrimary
 import com.example.ui.theme.DenzTextSecondary
+import kotlinx.coroutines.delay
+
+private const val NOVA_COOLDOWN_SEC = 5f
 
 private tailrec fun Context.findHostActivity(): Activity? =
   when (this) {
@@ -99,6 +98,34 @@ fun BattleArenaScreen(
   val controller = remember { ArenaWebController() }
   val activePlayer = if (isParticipantMode) state.participantPlayer else state.hostPlayer
   val context = LocalContext.current
+
+  var showSettingsDialog by remember { mutableStateOf(false) }
+  var showBackpackDialog by remember { mutableStateOf(false) }
+  var showEndMatchDialog by remember { mutableStateOf(false) }
+  var autoFireEnabled by remember { mutableStateOf(false) }
+  var camZoomPreset by remember { mutableIntStateOf(1) }
+  var novaCooldownSec by remember { mutableFloatStateOf(0f) }
+
+  val zoomBadges = listOf("1x", "2x", "3x")
+  val zoomDists = listOf(4.6f, 6.6f, 9.2f)
+
+  val elixirQty = remember(state.inventory) {
+    state.inventory.firstOrNull { it.id == "pot_hp" }?.quantity ?: 0
+  }
+  val teammateNeedsRevive = remember(state.allPlayers, activePlayer.id, activePlayer.hp, activePlayer.maxHp) {
+    val selfLow = activePlayer.maxHp > 0 && (activePlayer.hp.toFloat() / activePlayer.maxHp) < 0.30f
+    val allyLow = state.allPlayers.any { p ->
+      p.id != activePlayer.id && p.maxHp > 0 && (p.hp.toFloat() / p.maxHp) < 0.35f
+    }
+    selfLow || allyLow
+  }
+
+  LaunchedEffect(novaCooldownSec > 0f) {
+    while (novaCooldownSec > 0f) {
+      delay(100L)
+      novaCooldownSec = (novaCooldownSec - 0.1f).coerceAtLeast(0f)
+    }
+  }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize().background(DenzDeepSpace)) {
     val isLandscape = maxWidth > maxHeight
@@ -174,6 +201,7 @@ fun BattleArenaScreen(
       }
     } else {
       Box(modifier = Modifier.fillMaxSize()) {
+        // Full-screen Three.js / Legacy 3D arena canvas (camera/touch area remains unobstructed)
         Arena3DWebView(
           state = state,
           controller = controller,
@@ -186,226 +214,169 @@ fun BattleArenaScreen(
             Modifier.fillMaxSize()
               .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         ) {
+          // --- TOP TACTICAL BAR: Radar (Left) | Compass (Center) | Camera/Zoom/Settings/Pause/End (Right) ---
           Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
           ) {
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = DenzDeepSpace.copy(alpha = 0.78f),
-              border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.72f)),
-              modifier = Modifier.widthIn(min = 210.dp, max = 300.dp),
+            // Top-left: Radar mini-map + compact vitals pill
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.Top,
             ) {
-              Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
+              TacticalRadarMiniMap(
+                activePlayer = activePlayer,
+                allPlayers = state.allPlayers,
+                arenaSummary = state.arenaSummary,
+              )
+
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.44f),
+                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier.width(136.dp),
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = "Lv ${activePlayer.level}",
+                      color = DenzGold,
+                      fontSize = 9.5.sp,
+                      fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                      text = if (state.simulationRunning) "SIM • ${state.onlineCount}" else "${state.onlineCount} ON",
+                      color = DenzEmerald,
+                      fontSize = 8.5.sp,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+
+                  val hpRatio = if (activePlayer.maxHp > 0) (activePlayer.hp.toFloat() / activePlayer.maxHp).coerceIn(0f, 1f) else 0f
+                  LinearProgressIndicator(
+                    progress = { hpRatio },
+                    color = if (hpRatio < 0.3f) DenzCrimson else DenzEmerald,
+                    trackColor = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                  )
+
+                  val xpRatio = ((activePlayer.xp % 150) / 150f).coerceIn(0.05f, 1f)
+                  LinearProgressIndicator(
+                    progress = { xpRatio },
+                    color = DenzGold,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(3.dp)),
+                  )
+
                   Text(
-                    "${activePlayer.name} • Lv ${activePlayer.level}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DenzNeonCyan,
-                    fontWeight = FontWeight.Bold,
+                    text = state.arenaSummary.nearbyTargetLabel,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 8.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
-                  Text(
-                    "${state.onlineCount} Online",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DenzEmerald,
-                  )
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Text("HP", style = MaterialTheme.typography.labelSmall, color = DenzEmerald)
-                  LinearProgressIndicator(
-                    progress = { activePlayer.hp.toFloat() / activePlayer.maxHp },
-                    color = DenzEmerald,
-                    trackColor = DenzNavyElevated,
-                    modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(4.dp)),
-                  )
-                  Text("${activePlayer.hp}/${activePlayer.maxHp}", style = MaterialTheme.typography.labelSmall, color = DenzTextPrimary)
-                }
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Text("XP", style = MaterialTheme.typography.labelSmall, color = DenzGold)
-                  val xpFraction = ((activePlayer.xp % 150) / 150f).coerceIn(0.05f, 1f)
-                  LinearProgressIndicator(
-                    progress = { xpFraction },
-                    color = DenzGold,
-                    trackColor = DenzNavyElevated,
-                    modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp)),
-                  )
-                  Text("${activePlayer.xp}", style = MaterialTheme.typography.labelSmall, color = DenzGold)
-                }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                  state.arenaSummary.nearbyTargetLabel,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = DenzTextSecondary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
               }
             }
 
+            // Top-center: Compass tape synchronized with Three.js yaw
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+              modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+              TacticalCompassStrip(
+                yawRadians = activePlayer.yaw,
+                modifier = Modifier.widthIn(min = 160.dp, max = 230.dp),
+              )
+              if (state.sessionStatus == SessionStatus.PAUSED) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = Color.Black.copy(alpha = 0.65f),
+                  border = BorderStroke(1.dp, DenzGold),
+                ) {
+                  Text(
+                    text = "SESI DIJEDA",
+                    color = DenzGold,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                  )
+                }
+              } else if (state.arenaSummary.playerSabotaged) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = DenzCrimson.copy(alpha = 0.68f),
+                ) {
+                  Text(
+                    text = "SABOTASE AKTIF",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                  )
+                }
+              }
+            }
+
+            // Top-right: Tactical camera/zoom/settings icons + match control buttons
             Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              if (state.simulationRunning) {
-                DenzStatusChip("SIM", DenzEmerald)
-              }
-
-              if (isParticipantMode) {
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = DenzDeepSpace.copy(alpha = 0.82f),
-                  border = BorderStroke(1.dp, DenzGold),
-                  modifier = Modifier.clickable { viewModel.simulateDisconnectReconnect(activePlayer.id) },
-                ) {
-                  Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Reconnect", tint = DenzGold, modifier = Modifier.size(16.dp))
-                  }
-                }
-              }
-
-              var camZoomPreset by remember { mutableIntStateOf(1) }
-              val zoomLabels = listOf("Dekat", "Sedang", "Jauh")
-              val zoomDists = listOf(4.6f, 6.6f, 9.2f)
-
-              val isUnarmed = state.arenaWeapon == ArenaWeaponType.UNARMED
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, if (isUnarmed) DenzTextMuted else DenzGold.copy(alpha = 0.85f)),
-                modifier =
-                  Modifier.minimumInteractiveComponentSize()
-                    .testTag("arena_weapon_cycle")
-                    .clickable { viewModel.cycleArenaWeapon() },
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.GpsFixed,
-                    contentDescription = "Ganti Senjata",
-                    tint = if (isUnarmed) DenzTextSecondary else DenzGold,
-                    modifier = Modifier.size(15.dp),
-                  )
-                  Spacer(Modifier.width(4.dp))
-                  Text(
-                    text = state.arenaWeapon.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isUnarmed) DenzTextSecondary else DenzGold,
-                  )
-                }
-              }
-
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, DenzElectricPurple),
-                modifier =
-                  Modifier.testTag("arena_camera_switch")
-                    .clickable { viewModel.toggleCameraMode() },
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(Icons.Filled.CameraAlt, contentDescription = "Switch Kamera", tint = DenzNeonCyan, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(5.dp))
-                  Text(
-                    if (state.cameraMode == CameraMode.THIRD_PERSON) "TP Cam" else "FP Cam",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DenzTextPrimary,
-                  )
-                }
-              }
-
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.7f)),
-                modifier =
-                  Modifier.testTag("arena_camera_zoom")
-                    .clickable {
-                      camZoomPreset = (camZoomPreset + 1) % zoomDists.size
-                      controller.setCameraDistance(zoomDists[camZoomPreset])
-                    },
-              ) {
-                Text(
-                  "Zoom: ${zoomLabels[camZoomPreset]}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = DenzNeonCyan,
-                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 11.dp),
-                )
-              }
-
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, DenzGlassBorder),
-                modifier =
-                  Modifier.testTag("arena_graphics_cycle")
-                    .clickable {
-                      val next =
-                        when (state.graphicsQuality) {
-                          GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
-                          GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
-                          GraphicsQuality.HIGH -> GraphicsQuality.LOW
-                        }
-                      viewModel.setGraphicsQuality(next)
-                    },
-              ) {
-                Text(
-                  "GFX: ${state.graphicsQuality.label}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = DenzGold,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-                )
-              }
-
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan.copy(alpha = 0.65f)),
-                modifier =
-                  Modifier.testTag("arena_engine_toggle")
-                    .clickable { viewModel.toggleRendererEngine() },
-              ) {
-                Text(
-                  state.rendererEngine.label,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-                )
-              }
-
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, DenzCrimson.copy(alpha = 0.85f)),
-                modifier =
-                  Modifier.testTag("arena_exit_to_studio")
-                    .clickable { onExitArena() },
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Studio", tint = DenzCrimson, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(4.dp))
-                  Text("Studio", style = MaterialTheme.typography.labelSmall, color = DenzTextPrimary)
-                }
-              }
+              TacticalHudIconButton(
+                iconRes = R.drawable.ic_hud_camera,
+                contentDescription = "Ganti Kamera TPP atau FPP",
+                onClick = { viewModel.toggleCameraMode() },
+                visualSize = 40.dp,
+                badgeText = if (state.cameraMode == CameraMode.THIRD_PERSON) "TPP" else "FPP",
+                badgeColor = DenzNeonCyan,
+                modifier = Modifier.testTag("arena_camera_switch"),
+              )
+              TacticalHudIconButton(
+                iconRes = R.drawable.ic_hud_zoom,
+                contentDescription = "Zoom Kamera ADS",
+                onClick = {
+                  camZoomPreset = (camZoomPreset + 1) % zoomDists.size
+                  controller.setCameraDistance(zoomDists[camZoomPreset])
+                },
+                visualSize = 40.dp,
+                badgeText = zoomBadges[camZoomPreset],
+                badgeColor = DenzGold,
+                modifier = Modifier.testTag("arena_camera_zoom"),
+              )
+              TacticalHudIconButton(
+                iconRes = R.drawable.ic_hud_settings,
+                contentDescription = "Pengaturan Arena dan GFX",
+                onClick = { showSettingsDialog = true },
+                visualSize = 40.dp,
+                modifier = Modifier.testTag("arena_settings_button"),
+              )
+              TacticalHudControlButton(
+                assetRes = R.drawable.btn_control_pause,
+                contentDescription = if (state.sessionStatus == SessionStatus.PAUSED) "Lanjutkan Sesi" else "Jeda Sesi",
+                onClick = { viewModel.pauseSession() },
+                highlighted = state.sessionStatus == SessionStatus.PAUSED,
+                modifier = Modifier.testTag("arena_pause_button"),
+              )
+              TacticalHudControlButton(
+                assetRes = R.drawable.btn_control_end,
+                contentDescription = "Keluar atau Akhiri Sesi",
+                onClick = { showEndMatchDialog = true },
+                modifier = Modifier.testTag("arena_exit_to_studio"),
+              )
             }
           }
 
+          // --- BOTTOM TACTICAL CONTROLS: Joystick (Left) | Weapons & Combat Cluster (Right) ---
           Row(
             modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -415,49 +386,124 @@ fun BattleArenaScreen(
               onMove = { x, y ->
                 controller.setJoystick(x, y)
                 viewModel.handleJoystickInput(x, y)
-              }
+              },
             )
 
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ArenaActionButton("Emote", DenzElectricPurple, Modifier.testTag("btn_arena_emote")) {
-                  controller.triggerEmote()
-                }
-                ArenaActionButton("Elixir", DenzEmerald, Modifier.testTag("btn_use_elixir")) {
-                  viewModel.useElixir()
-                }
-                ArenaActionButton("Interact", DenzGold, Modifier.testTag("btn_arena_interact")) {
-                  controller.triggerInteract()
-                }
-                ArenaActionButton("Jump", DenzNeonCyan, Modifier.testTag("btn_arena_jump")) {
-                  controller.triggerJump()
-                }
+            Column(
+              horizontalAlignment = Alignment.End,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              // Compact weapon slots strip (gold border for active, translucent dark glass for inactive)
+              TacticalWeaponSlots(
+                activeWeapon = state.arenaWeapon,
+                onSelectWeapon = { weapon ->
+                  viewModel.setArenaWeapon(weapon)
+                  if (weapon.wireId == "none") controller.hideWeapon()
+                  else controller.setWeapon(weapon.wireId)
+                },
+              )
+
+              // Secondary tactical utility row: Revive (contextual), Backpack, Medkit, Interact, Jump
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_revive,
+                  contentDescription = "Revive Rekan",
+                  onClick = { controller.triggerRevive() },
+                  visualSize = 42.dp,
+                  highlighted = teammateNeedsRevive,
+                  borderColor = if (teammateNeedsRevive) DenzEmerald else Color.White.copy(alpha = 0.22f),
+                  modifier = Modifier.testTag("btn_arena_revive"),
+                )
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_backpack,
+                  contentDescription = "Tas Inventory",
+                  onClick = { showBackpackDialog = true },
+                  visualSize = 42.dp,
+                  modifier = Modifier.testTag("btn_arena_backpack"),
+                )
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_medkit,
+                  contentDescription = "Gunakan Medkit Elixir",
+                  onClick = { viewModel.useElixir() },
+                  visualSize = 42.dp,
+                  badgeText = "$elixirQty",
+                  badgeColor = if (elixirQty > 0) DenzEmerald else DenzCrimson,
+                  enabled = elixirQty > 0,
+                  modifier = Modifier.testTag("btn_use_elixir"),
+                )
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_interact,
+                  contentDescription = "Interaksi atau Ambil Item",
+                  onClick = { controller.triggerInteract() },
+                  visualSize = 42.dp,
+                  modifier = Modifier.testTag("btn_arena_interact"),
+                )
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_jump,
+                  contentDescription = "Lompat",
+                  onClick = { controller.triggerJump() },
+                  visualSize = 42.dp,
+                  modifier = Modifier.testTag("btn_arena_jump"),
+                )
               }
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ArenaActionButton("Nova", DenzNeonCyan, Modifier.testTag("btn_arena_skill")) {
-                  controller.triggerSkill()
-                }
-                ArenaActionButton("Defend", DenzElectricPurple, Modifier.testTag("btn_arena_defend")) {
-                  controller.triggerDefend()
-                }
-                Surface(
-                  shape = CircleShape,
-                  color = DenzCrimson.copy(alpha = 0.90f),
-                  border = BorderStroke(2.dp, Color.White.copy(alpha = 0.9f)),
+
+              // Primary combat arc: Auto-fire toggle | Nova (with cooldown) | Defend shield | Fire (tap/hold)
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
                   modifier =
-                    Modifier.size(64.dp)
-                      .testTag("btn_arena_attack")
-                      .clickable { controller.triggerAttack() },
+                    Modifier.minimumInteractiveComponentSize()
+                      .height(48.dp)
+                      .testTag("btn_arena_autofire_toggle")
+                      .clickable { autoFireEnabled = !autoFireEnabled },
+                  contentAlignment = Alignment.Center,
                 ) {
-                  Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (autoFireEnabled) DenzCrimson.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.44f),
+                    border = BorderStroke(1.dp, if (autoFireEnabled) DenzGold else Color.White.copy(alpha = 0.28f)),
                   ) {
-                    Icon(Icons.Filled.FlashOn, contentDescription = "Serang", tint = Color.White, modifier = Modifier.size(22.dp))
-                    Text("ATTACK", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                      text = if (autoFireEnabled) "AUTO ON" else "AUTO",
+                      color = if (autoFireEnabled) Color.White else Color.White.copy(alpha = 0.75f),
+                      fontSize = 8.5.sp,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                    )
                   }
                 }
+
+                TacticalNovaButton(
+                  cooldownRemainingSec = novaCooldownSec,
+                  totalCooldownSec = NOVA_COOLDOWN_SEC,
+                  onTrigger = {
+                    controller.triggerSkill()
+                    novaCooldownSec = NOVA_COOLDOWN_SEC
+                  },
+                  modifier = Modifier.testTag("btn_arena_skill"),
+                )
+
+                // ic_hud_defend.png has narrow tall shield artwork inside its square canvas; zoom lightly.
+                TacticalHudIconButton(
+                  iconRes = R.drawable.ic_hud_defend,
+                  contentDescription = "Bertahan dengan Perisai",
+                  onClick = { controller.triggerDefend() },
+                  visualSize = 48.dp,
+                  iconScale = 1.48f,
+                  borderColor = DenzNeonCyan.copy(alpha = 0.55f),
+                  modifier = Modifier.testTag("btn_arena_defend"),
+                )
+
+                TacticalFireButton(
+                  activeWeapon = state.arenaWeapon,
+                  autoFireEnabled = autoFireEnabled,
+                  onFire = { controller.triggerAttack() },
+                )
               }
             }
           }
@@ -465,29 +511,47 @@ fun BattleArenaScreen(
       }
     }
   }
-}
 
-@Composable
-private fun ArenaActionButton(
-  label: String,
-  accent: Color,
-  modifier: Modifier = Modifier,
-  onClick: () -> Unit,
-) {
-  Surface(
-    shape = CircleShape,
-    color = DenzDeepSpace.copy(alpha = 0.82f),
-    border = BorderStroke(1.5.dp, accent),
-    modifier = modifier.size(50.dp).clickable(onClick = onClick),
-  ) {
-    Box(contentAlignment = Alignment.Center) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = accent,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-      )
-    }
+  if (showSettingsDialog) {
+    ArenaSettingsDialog(
+      state = state,
+      isParticipantMode = isParticipantMode,
+      onDismiss = { showSettingsDialog = false },
+      onCycleGraphics = {
+        val next =
+          when (state.graphicsQuality) {
+            GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
+            GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
+            GraphicsQuality.HIGH -> GraphicsQuality.LOW
+          }
+        viewModel.setGraphicsQuality(next)
+      },
+      onToggleEngine = { viewModel.toggleRendererEngine() },
+      onTriggerEmote = { controller.triggerEmote() },
+      onSetVolume = { viewModel.setAudioVolume(it) },
+      onToggleMute = { muted ->
+        if (muted != state.audioMuted) viewModel.toggleMute()
+      },
+      onReconnect = { viewModel.simulateDisconnectReconnect(activePlayer.id) },
+    )
+  }
+
+  if (showBackpackDialog) {
+    ArenaBackpackDialog(
+      inventory = state.inventory,
+      onUseElixir = { viewModel.useElixir() },
+      onDismiss = { showBackpackDialog = false },
+    )
+  }
+
+  if (showEndMatchDialog) {
+    ArenaEndMatchDialog(
+      onBackToStudio = onExitArena,
+      onEndSession = {
+        viewModel.endSession()
+        onExitArena()
+      },
+      onDismiss = { showEndMatchDialog = false },
+    )
   }
 }
