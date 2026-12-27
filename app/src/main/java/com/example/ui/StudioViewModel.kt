@@ -12,7 +12,6 @@ import com.example.domain.model.CharacterAppearance
 import com.example.domain.model.CharacterGender
 import com.example.domain.model.GiftEventType
 import com.example.domain.model.GraphicsQuality
-import com.example.domain.model.RendererEngine
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.LiveActivityItem
 import com.example.domain.model.MatchHistoryEntry
@@ -289,18 +288,6 @@ class StudioViewModel : ViewModel() {
 
   fun setGraphicsQuality(quality: GraphicsQuality) {
     _uiState.update { it.copy(graphicsQuality = quality, statusBannerMessage = "Grafis 3D diatur ke ${quality.label}") }
-  }
-
-  fun toggleRendererEngine() {
-    _uiState.update { cur ->
-      val next =
-        if (cur.rendererEngine == RendererEngine.LEGACY) RendererEngine.THREE_POC
-        else RendererEngine.LEGACY
-      cur.copy(
-        rendererEngine = next,
-        statusBannerMessage = "Renderer Arena dialihkan ke ${next.label}",
-      )
-    }
   }
 
   fun setArenaWeapon(weapon: ArenaWeaponType) {

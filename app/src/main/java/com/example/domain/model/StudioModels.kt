@@ -38,11 +38,6 @@ enum class GraphicsQuality(val label: String, val pixelRatio: Float, val detailL
   HIGH("High", 1.0f, 3),
 }
 
-enum class RendererEngine(val label: String) {
-  LEGACY("Legacy 3D"),
-  THREE_POC("Three.js POC"),
-}
-
 enum class ArenaWeaponType(val wireId: String, val label: String) {
   PISTOL("pistol", "Pistol"),
   RIFLE("rifle", "Rifle"),
@@ -239,7 +234,6 @@ data class StudioUiState(
   val activeRegion: WorldRegion = WorldRegion.MYSTIC_FOREST,
   val cameraMode: CameraMode = CameraMode.THIRD_PERSON,
   val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
-  val rendererEngine: RendererEngine = RendererEngine.LEGACY,
   val arenaWeapon: ArenaWeaponType = ArenaWeaponType.PISTOL,
   val selectedCharacter: ArenaCharacterPreset = ArenaCharacterPreset.SOLDIER,
   val audioVolume: Float = 0.65f,

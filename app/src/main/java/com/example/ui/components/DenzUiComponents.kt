@@ -69,7 +69,6 @@ import com.example.R
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GraphicsQuality
 import com.example.domain.model.PlayerEntity
-import com.example.domain.model.RendererEngine
 import com.example.domain.model.StudioMenu
 import com.example.domain.model.StudioUiState
 import com.example.domain.model.WorkspaceMode
@@ -500,7 +499,7 @@ class ArenaWebController {
     eval("window.DenzArena && window.DenzArena.triggerRevive && window.DenzArena.triggerRevive()")
   }
 
-  fun reloadArena(url: String = ArenaWebAssetResolver.LEGACY_ASSET_URL) {
+  fun reloadArena(url: String = ArenaWebAssetResolver.THREE_BASE_URL) {
     webView?.post {
       webView?.loadUrl(url)
     }
@@ -563,15 +562,9 @@ fun Arena3DWebView(
       }.toString()
     }
 
-  val targetUrl =
-    if (state.rendererEngine == RendererEngine.THREE_POC) {
-      ArenaWebAssetResolver.THREE_BASE_URL
-    } else {
-      ArenaWebAssetResolver.LEGACY_ASSET_URL
-    }
+  val targetUrl = ArenaWebAssetResolver.THREE_BASE_URL
 
   var pageLoaded by remember { mutableStateOf(false) }
-  var loadedEngine by remember { mutableStateOf(state.rendererEngine) }
   var webErrorMessage by remember { mutableStateOf<String?>(null) }
 
   Box(modifier = modifier.fillMaxSize()) {
@@ -684,15 +677,8 @@ fun Arena3DWebView(
       },
       update = { wv ->
         controller.webView = wv
-        if (loadedEngine != state.rendererEngine) {
-          loadedEngine = state.rendererEngine
-          pageLoaded = false
-          webErrorMessage = null
-          wv.loadUrl(targetUrl)
-        } else {
-          wv.post {
-            wv.evaluateJavascript("window.DenzArena && window.DenzArena.resize && window.DenzArena.resize()", null)
-          }
+        wv.post {
+          wv.evaluateJavascript("window.DenzArena && window.DenzArena.resize && window.DenzArena.resize()", null)
         }
       },
     )

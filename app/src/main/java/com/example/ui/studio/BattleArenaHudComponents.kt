@@ -69,7 +69,6 @@ import com.example.domain.model.ArenaWorldSummary
 import com.example.domain.model.GraphicsQuality
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.PlayerEntity
-import com.example.domain.model.RendererEngine
 import com.example.domain.model.StudioUiState
 import com.example.ui.theme.DenzCrimson
 import com.example.ui.theme.DenzDeepSpace
@@ -113,7 +112,7 @@ fun TacticalRadarMiniMap(
   Box(
     modifier =
       modifier
-        .size(86.dp)
+        .size(76.dp)
         .testTag("arena_hud_radar"),
     contentAlignment = Alignment.Center,
   ) {
@@ -236,35 +235,35 @@ fun TacticalCompassStrip(
   Box(
     modifier =
       modifier
-        .width(232.dp)
-        .height(34.dp)
+        .width(174.dp)
+        .height(28.dp)
         .clip(RoundedCornerShape(8.dp))
         .background(Color.Black.copy(alpha = 0.44f))
-        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+        .border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
         .testTag("arena_hud_compass"),
     contentAlignment = Alignment.Center,
   ) {
     // bg_hud_compass.png stores its solid horizontal tape at y=0.099..0.185 (8.6% height).
-    // Align & crop softly behind our live yaw-synced compass ticks for authentic texture.
+    // Align softly behind live yaw-synced degree ticks without duplicating text.
     Image(
       painter = painterResource(id = R.drawable.bg_hud_compass),
       contentDescription = "Kompas arah",
       contentScale = ContentScale.Crop,
-      alpha = 0.26f,
+      alpha = 0.20f,
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
-            scaleX = 1.18f
+            scaleX = 1.15f
             scaleY = 9.5f
             translationY = size.height * 3.4f
           },
     )
 
     // Live scrolling tick bar synchronized to Three.js yaw
-    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
       val width = size.width
       val centerX = width / 2f
-      val visibleSpanDeg = 120f
+      val visibleSpanDeg = 110f
       val pxPerDeg = width / visibleSpanDeg
 
       val startDeg = (headingDeg - visibleSpanDeg / 2f).toInt() - 5
@@ -277,59 +276,42 @@ fun TacticalCompassStrip(
         val isMid = d % 15 == 0
         val tickColor =
           when {
-            isMajor -> DenzGold.copy(alpha = 0.92f)
-            isMid -> Color.White.copy(alpha = 0.72f)
-            else -> Color.White.copy(alpha = 0.34f)
+            isMajor -> DenzGold.copy(alpha = 0.90f)
+            isMid -> Color.White.copy(alpha = 0.65f)
+            else -> Color.White.copy(alpha = 0.30f)
           }
         val tickHeight = when {
-          isMajor -> 8.dp.toPx()
-          isMid -> 5.5.dp.toPx()
-          else -> 3.dp.toPx()
+          isMajor -> 6.5.dp.toPx()
+          isMid -> 4.5.dp.toPx()
+          else -> 2.5.dp.toPx()
         }
         drawLine(
           color = tickColor,
-          start = Offset(offsetX, size.height - 2.dp.toPx() - tickHeight),
-          end = Offset(offsetX, size.height - 2.dp.toPx()),
-          strokeWidth = if (isMajor) 2f else 1.2f,
+          start = Offset(offsetX, size.height - 1.5.dp.toPx() - tickHeight),
+          end = Offset(offsetX, size.height - 1.5.dp.toPx()),
+          strokeWidth = if (isMajor) 1.8f else 1.1f,
         )
       }
 
       // Gold center chevron marker
       val marker = Path().apply {
-        moveTo(centerX, 6.dp.toPx())
-        lineTo(centerX - 4.dp.toPx(), 1.dp.toPx())
-        lineTo(centerX + 4.dp.toPx(), 1.dp.toPx())
+        moveTo(centerX, 5.dp.toPx())
+        lineTo(centerX - 3.5.dp.toPx(), 1.dp.toPx())
+        lineTo(centerX + 3.5.dp.toPx(), 1.dp.toPx())
         close()
       }
       drawPath(marker, color = DenzGold)
     }
 
-    Row(
-      modifier = Modifier.align(Alignment.TopCenter).padding(top = 5.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-      val leftDeg = ((headingDeg - 45f + 360f) % 360f)
-      val rightDeg = ((headingDeg + 45f) % 360f)
-      Text(
-        text = headingCardinal(leftDeg),
-        color = Color.White.copy(alpha = 0.55f),
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Medium,
-      )
-      Text(
-        text = "$cardinal ${headingDeg.roundToInt()}°",
-        color = DenzGold,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-      )
-      Text(
-        text = headingCardinal(rightDeg),
-        color = Color.White.copy(alpha = 0.55f),
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Medium,
-      )
-    }
+    // Single clean live bearing readout (no redundant left/right labels)
+    Text(
+      text = "$cardinal ${headingDeg.roundToInt()}°",
+      color = DenzGold,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.Bold,
+      maxLines = 1,
+      modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
+    )
   }
 }
 
@@ -341,10 +323,11 @@ fun TacticalHudIconButton(
   modifier: Modifier = Modifier,
   visualSize: Dp = 44.dp,
   iconScale: Float = 1.0f,
-  backingColor: Color = Color.Black.copy(alpha = 0.44f),
+  backingColor: Color = Color.Black.copy(alpha = 0.35f),
   borderColor: Color = Color.White.copy(alpha = 0.28f),
   badgeText: String? = null,
   badgeColor: Color = DenzGold,
+  badgeAlignment: Alignment = Alignment.BottomEnd,
   enabled: Boolean = true,
   highlighted: Boolean = false,
 ) {
@@ -373,6 +356,7 @@ fun TacticalHudIconButton(
         painter = painterResource(id = iconRes),
         contentDescription = contentDescription,
         contentScale = ContentScale.Fit,
+        colorFilter = null,
         modifier =
           Modifier.fillMaxSize()
             .padding(7.dp)
@@ -386,9 +370,9 @@ fun TacticalHudIconButton(
     if (badgeText != null) {
       Surface(
         shape = RoundedCornerShape(6.dp),
-        color = Color.Black.copy(alpha = 0.78f),
-        border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.85f)),
-        modifier = Modifier.align(Alignment.BottomEnd),
+        color = Color.Black.copy(alpha = 0.80f),
+        border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.90f)),
+        modifier = Modifier.align(badgeAlignment),
       ) {
         Text(
           text = badgeText,
@@ -417,19 +401,19 @@ fun TacticalHudControlButton(
       modifier
         .minimumInteractiveComponentSize()
         .height(48.dp)
-        .width(66.dp)
+        .width(54.dp)
         .clickable(onClick = onClick),
     contentAlignment = Alignment.Center,
   ) {
     Box(
       modifier =
-        Modifier.width(62.dp)
-          .height(30.dp)
-          .clip(RoundedCornerShape(7.dp))
+        Modifier.width(50.dp)
+          .height(26.dp)
+          .clip(RoundedCornerShape(6.dp))
           .border(
             width = if (highlighted) 1.5.dp else 0.8.dp,
             color = if (highlighted) DenzGold else Color.Transparent,
-            shape = RoundedCornerShape(7.dp),
+            shape = RoundedCornerShape(6.dp),
           ),
       contentAlignment = Alignment.Center,
     ) {
@@ -480,24 +464,34 @@ fun TacticalFireButton(
   Box(
     modifier =
       modifier
-        .size(72.dp)
+        .size(80.dp)
         .clip(CircleShape)
         .background(
-          if (isPressed) DenzCrimson.copy(alpha = 0.72f)
-          else Color(0xFF220A0D).copy(alpha = 0.62f)
+          if (isPressed) DenzCrimson.copy(alpha = 0.68f)
+          else Color.Black.copy(alpha = 0.35f)
         )
         .border(
-          width = if (isPressed) 2.2.dp else 1.5.dp,
-          color = if (isPressed || autoFireEnabled) DenzGold else Color.White.copy(alpha = 0.65f),
+          width = if (isPressed) 2.2.dp else 1.6.dp,
+          color = if (isPressed || autoFireEnabled) DenzGold else Color.White.copy(alpha = 0.68f),
           shape = CircleShape,
         )
         .testTag("btn_arena_attack")
         .pointerInput(Unit) {
+          // Track only this finger's pointerId so simultaneous aim/joystick gestures never cancel Fire.
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            val activeId = down.id
             down.consume()
             isPressed = true
-            waitForUpOrCancellation()
+            while (true) {
+              val event = awaitPointerEvent()
+              val change = event.changes.firstOrNull { it.id == activeId } ?: break
+              if (!change.pressed) {
+                change.consume()
+                break
+              }
+              change.consume()
+            }
             isPressed = false
           }
         },
@@ -507,9 +501,10 @@ fun TacticalFireButton(
       painter = painterResource(id = R.drawable.ic_hud_fire),
       contentDescription = "Tembak",
       contentScale = ContentScale.Fit,
+      colorFilter = null,
       modifier =
         Modifier.fillMaxSize()
-          .padding(10.dp)
+          .padding(11.dp)
           .graphicsLayer {
             val s = if (isPressed) 0.92f else 1.0f
             scaleX = s
@@ -520,7 +515,7 @@ fun TacticalFireButton(
       Surface(
         shape = RoundedCornerShape(6.dp),
         color = DenzCrimson.copy(alpha = 0.9f),
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+        modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
       ) {
         Text(
           text = "AUTO",
@@ -548,15 +543,15 @@ fun TacticalNovaButton(
     modifier =
       modifier
         .minimumInteractiveComponentSize()
-        .size(54.dp)
+        .size(52.dp)
         .clickable(enabled = !onCooldown, onClick = onTrigger),
     contentAlignment = Alignment.Center,
   ) {
     Box(
       modifier =
-        Modifier.size(50.dp)
+        Modifier.size(52.dp)
           .clip(CircleShape)
-          .background(Color.Black.copy(alpha = if (onCooldown) 0.62f else 0.44f))
+          .background(Color.Black.copy(alpha = if (onCooldown) 0.58f else 0.35f))
           .border(
             width = 1.4.dp,
             color = if (onCooldown) DenzTextMuted.copy(alpha = 0.6f) else DenzNeonCyan.copy(alpha = 0.85f),
@@ -568,6 +563,7 @@ fun TacticalNovaButton(
         painter = painterResource(id = R.drawable.ic_hud_nova),
         contentDescription = "Skill Nova",
         contentScale = ContentScale.Fit,
+        colorFilter = null,
         alpha = if (onCooldown) 0.35f else 0.95f,
         modifier = Modifier.fillMaxSize().padding(8.dp),
       )
@@ -601,6 +597,7 @@ fun TacticalWeaponSlots(
   activeWeapon: ArenaWeaponType,
   onSelectWeapon: (ArenaWeaponType) -> Unit,
   modifier: Modifier = Modifier,
+  vertical: Boolean = true,
 ) {
   val weapons =
     listOf(
@@ -610,69 +607,82 @@ fun TacticalWeaponSlots(
       ArenaWeaponType.UNARMED,
     )
 
-  Row(
-    modifier = modifier,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    weapons.forEach { weapon ->
-      val isSelected = weapon == activeWeapon
-      val shortLabel =
-        when (weapon) {
-          ArenaWeaponType.PISTOL -> "PISTOL"
-          ArenaWeaponType.RIFLE -> "RIFLE"
-          ArenaWeaponType.SHOTGUN -> "SHOTGN"
-          ArenaWeaponType.UNARMED -> "KOSONG"
-        }
+  val slotContent: @Composable (ArenaWeaponType) -> Unit = { weapon ->
+    val isSelected = weapon == activeWeapon
+    val slotLabel =
+      when (weapon) {
+        ArenaWeaponType.PISTOL -> "PISTOL"
+        ArenaWeaponType.RIFLE -> "RIFLE"
+        ArenaWeaponType.SHOTGUN -> "SHOTGUN"
+        ArenaWeaponType.UNARMED -> "KOSONG"
+      }
 
+    Box(
+      modifier =
+        Modifier.minimumInteractiveComponentSize()
+          .height(48.dp)
+          .width(78.dp)
+          .testTag("arena_weapon_slot_${weapon.wireId}")
+          .clickable { onSelectWeapon(weapon) },
+      contentAlignment = Alignment.Center,
+    ) {
       Box(
         modifier =
-          Modifier.minimumInteractiveComponentSize()
-            .height(48.dp)
-            .width(62.dp)
-            .testTag("arena_weapon_slot_${weapon.wireId}")
-            .clickable { onSelectWeapon(weapon) },
+          Modifier.width(76.dp)
+            .height(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.35f)),
         contentAlignment = Alignment.Center,
       ) {
-        Box(
+        Image(
+          painter =
+            painterResource(
+              id =
+                if (isSelected) R.drawable.bg_slot_weapon_active
+                else R.drawable.bg_slot_weapon_inactive
+            ),
+          contentDescription = "Slot ${weapon.label}",
+          contentScale = ContentScale.FillBounds,
+          colorFilter = null,
           modifier =
-            Modifier.width(60.dp)
-              .height(28.dp)
-              .clip(RoundedCornerShape(6.dp))
-              .background(Color.Black.copy(alpha = 0.25f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Image(
-            painter =
-              painterResource(
-                id =
-                  if (isSelected) R.drawable.bg_slot_weapon_active
-                  else R.drawable.bg_slot_weapon_inactive
-              ),
-            contentDescription = "Slot ${weapon.label}",
-            contentScale = ContentScale.FillBounds,
-            modifier =
-              Modifier.fillMaxSize()
-                .graphicsLayer {
-                  if (isSelected) {
-                    scaleX = 1.25f
-                    scaleY = 1.98f
-                  } else {
-                    scaleX = 1.48f
-                    scaleY = 1.52f
-                  }
-                },
-          )
-          Text(
-            text = shortLabel,
-            fontSize = 8.5.sp,
-            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-            color = if (isSelected) DenzGold else Color.White.copy(alpha = 0.85f),
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                if (isSelected) {
+                  scaleX = 1.25f
+                  scaleY = 1.98f
+                } else {
+                  scaleX = 1.48f
+                  scaleY = 1.52f
+                }
+              },
+        )
+        Text(
+          text = slotLabel,
+          fontSize = 8.8.sp,
+          fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+          color = if (isSelected) DenzGold else Color.White.copy(alpha = 0.90f),
+          maxLines = 1,
+          softWrap = false,
+        )
       }
+    }
+  }
+
+  if (vertical) {
+    Column(
+      modifier = modifier,
+      verticalArrangement = Arrangement.spacedBy(0.dp),
+      horizontalAlignment = Alignment.End,
+    ) {
+      weapons.forEach { slotContent(it) }
+    }
+  } else {
+    Row(
+      modifier = modifier,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      weapons.forEach { slotContent(it) }
     }
   }
 }
@@ -683,7 +693,6 @@ fun ArenaSettingsDialog(
   isParticipantMode: Boolean,
   onDismiss: () -> Unit,
   onCycleGraphics: () -> Unit,
-  onToggleEngine: () -> Unit,
   onTriggerEmote: () -> Unit,
   onSetVolume: (Float) -> Unit,
   onToggleMute: (Boolean) -> Unit,
@@ -725,25 +734,6 @@ fun ArenaSettingsDialog(
           }
 
           OutlinedButton(
-            onClick = onToggleEngine,
-            border = BorderStroke(1.dp, if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan),
-            modifier = Modifier.weight(1f).height(48.dp).testTag("arena_engine_toggle"),
-          ) {
-            Text(
-              state.rendererEngine.label,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          OutlinedButton(
             onClick = {
               onTriggerEmote()
               onDismiss()
@@ -753,18 +743,18 @@ fun ArenaSettingsDialog(
           ) {
             Text("Emote / Warmup", style = MaterialTheme.typography.labelSmall, color = DenzNeonCyan, maxLines = 1)
           }
+        }
 
-          if (isParticipantMode) {
-            OutlinedButton(
-              onClick = {
-                onReconnect()
-                onDismiss()
-              },
-              border = BorderStroke(1.dp, DenzGold),
-              modifier = Modifier.weight(1f).height(48.dp).testTag("btn_arena_reconnect"),
-            ) {
-              Text("Reconnect", style = MaterialTheme.typography.labelSmall, color = DenzGold, maxLines = 1)
-            }
+        if (isParticipantMode) {
+          OutlinedButton(
+            onClick = {
+              onReconnect()
+              onDismiss()
+            },
+            border = BorderStroke(1.dp, DenzGold),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_arena_reconnect"),
+          ) {
+            Text("Reconnect", style = MaterialTheme.typography.labelSmall, color = DenzGold, maxLines = 1)
           }
         }
 

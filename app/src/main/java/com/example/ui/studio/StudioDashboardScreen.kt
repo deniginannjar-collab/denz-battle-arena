@@ -127,23 +127,22 @@ fun StudioDashboardScreen(
       )
     }
 
-    LazyColumn(
-      modifier = Modifier.fillMaxSize().testTag("studio_dashboard_list"),
-      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-      verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-      // 1. Banner + 3 Status Pills
-      item {
+    Column(modifier = Modifier.fillMaxSize()) {
+      // FIXED TOP AREA (Never scrolls): 1. Banner + 3 Status Pills + 2. Hero Soldier Showcase
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
           val isCompact = maxWidth < 380.dp
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Surface(
               shape = RoundedCornerShape(12.dp),
               color = Color(0xC20C1814),
               border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.58f)),
               modifier = Modifier.fillMaxWidth(),
             ) {
-              Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
+              Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                 Text(
                   text = "PUSAT KENDALI STUDIO / LIVE CONTROL CENTER",
                   style = MaterialTheme.typography.titleMedium,
@@ -202,34 +201,53 @@ fun StudioDashboardScreen(
             }
           }
         }
-      }
 
-      // 2. Hero Soldier Showcase (~32-35% height) + Panel "PILIH KARAKTER" using bg_panel_pilih_karakter
-      item {
-        val soldierHeight = (dashboardHeight * 0.37f).coerceIn(220.dp, 310.dp)
-        val bootOverlap = (soldierHeight * 0.165f).coerceIn(36.dp, 48.dp)
-        Box(modifier = Modifier.fillMaxWidth()) {
+        val soldierHeight = (dashboardHeight * 0.34f).coerceIn(170.dp, 250.dp)
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(soldierHeight)
+              .testTag("hero_soldier_fixed_stage"),
+          contentAlignment = Alignment.BottomCenter,
+        ) {
           Image(
             painter = painterResource(id = R.drawable.hero_soldier_full),
             contentDescription = "Karakter Utama Soldier",
             contentScale = ContentScale.Fit,
             modifier =
-              Modifier.align(Alignment.TopCenter)
+              Modifier.fillMaxWidth()
                 .height(soldierHeight)
                 .testTag("hero_soldier_full_image"),
           )
-
+          // Subtle bottom gradient blend so scrolling controls slide cleanly beneath the hero stage.
           Box(
-            modifier = Modifier.fillMaxWidth().padding(top = soldierHeight - bootOverlap),
-          ) {
-            CharacterSelectorPanel(
-              selected = state.selectedCharacter,
-              onSelect = { viewModel.selectCharacterPreset(it) },
-              onCycle = { viewModel.cycleCharacterPreset(it) },
-            )
-          }
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(26.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                  Brush.verticalGradient(
+                    listOf(Color.Transparent, Color(0xA608120F))
+                  )
+                ),
+          )
         }
       }
+
+      // SCROLLABLE LOWER CONTROLS (Hero stays completely stationary above)
+      LazyColumn(
+        modifier = Modifier.weight(1f).fillMaxWidth().testTag("studio_dashboard_list"),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+      ) {
+        // 1. Panel "PILIH KARAKTER" using bg_panel_pilih_karakter
+        item {
+          CharacterSelectorPanel(
+            selected = state.selectedCharacter,
+            onSelect = { viewModel.selectCharacterPreset(it) },
+            onCycle = { viewModel.cycleCharacterPreset(it) },
+          )
+        }
 
       // 3. Main Control Buttons (Row 1: START / PAUSE / END, Row 2: MODE SIMULASI / ARENA 3D)
       item {
@@ -482,6 +500,7 @@ fun StudioDashboardScreen(
           }
         }
       }
+    }
     }
   }
 }

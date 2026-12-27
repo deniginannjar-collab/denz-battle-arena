@@ -201,7 +201,7 @@ fun BattleArenaScreen(
       }
     } else {
       Box(modifier = Modifier.fillMaxSize()) {
-        // Full-screen Three.js / Legacy 3D arena canvas (camera/touch area remains unobstructed)
+        // Full-screen Three.js arena canvas (camera/touch area remains unobstructed)
         Arena3DWebView(
           state = state,
           controller = controller,
@@ -214,15 +214,15 @@ fun BattleArenaScreen(
             Modifier.fillMaxSize()
               .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         ) {
-          // --- TOP TACTICAL BAR: Radar (Left) | Compass (Center) | Camera/Zoom/Settings/Pause/End (Right) ---
+          // --- TOP TACTICAL BAR: Radar+HP (Left) | Compass (Center) | Camera/Zoom/Settings/Pause/End (Right) ---
           Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
           ) {
-            // Top-left: Radar mini-map + compact vitals pill
+            // Top-left: Compact Radar mini-map + slim vitals pill
             Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalAlignment = Alignment.Top,
             ) {
               TacticalRadarMiniMap(
@@ -232,13 +232,13 @@ fun BattleArenaScreen(
               )
 
               Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = Color.Black.copy(alpha = 0.44f),
-                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.22f)),
-                modifier = Modifier.width(136.dp),
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier.width(106.dp),
               ) {
                 Column(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                   verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                   Row(
@@ -249,14 +249,16 @@ fun BattleArenaScreen(
                     Text(
                       text = "Lv ${activePlayer.level}",
                       color = DenzGold,
-                      fontSize = 9.5.sp,
+                      fontSize = 9.sp,
                       fontWeight = FontWeight.Bold,
+                      maxLines = 1,
                     )
                     Text(
-                      text = if (state.simulationRunning) "SIM • ${state.onlineCount}" else "${state.onlineCount} ON",
+                      text = if (state.simulationRunning) "SIM·${state.onlineCount}" else "${state.onlineCount} ON",
                       color = DenzEmerald,
-                      fontSize = 8.5.sp,
+                      fontSize = 8.sp,
                       fontWeight = FontWeight.Bold,
+                      maxLines = 1,
                     )
                   }
 
@@ -273,21 +275,13 @@ fun BattleArenaScreen(
                     progress = { xpRatio },
                     color = DenzGold,
                     trackColor = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(3.dp)),
-                  )
-
-                  Text(
-                    text = state.arenaSummary.nearbyTargetLabel,
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 8.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),
                   )
                 }
               }
             }
 
-            // Top-center: Compass tape synchronized with Three.js yaw
+            // Top-center: Clean single-readout Compass tape synchronized with Three.js yaw
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -295,7 +289,7 @@ fun BattleArenaScreen(
             ) {
               TacticalCompassStrip(
                 yawRadians = activePlayer.yaw,
-                modifier = Modifier.widthIn(min = 160.dp, max = 230.dp),
+                modifier = Modifier.widthIn(min = 148.dp, max = 186.dp),
               )
               if (state.sessionStatus == SessionStatus.PAUSED) {
                 Surface(
@@ -306,9 +300,9 @@ fun BattleArenaScreen(
                   Text(
                     text = "SESI DIJEDA",
                     color = DenzGold,
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
                 }
               } else if (state.arenaSummary.playerSabotaged) {
@@ -319,24 +313,24 @@ fun BattleArenaScreen(
                   Text(
                     text = "SABOTASE AKTIF",
                     color = Color.White,
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
                 }
               }
             }
 
-            // Top-right: Tactical camera/zoom/settings icons + match control buttons
+            // Top-right: Unclipped horizontal camera/zoom/settings icons + match control buttons
             Row(
-              horizontalArrangement = Arrangement.spacedBy(2.dp),
+              horizontalArrangement = Arrangement.spacedBy(0.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               TacticalHudIconButton(
                 iconRes = R.drawable.ic_hud_camera,
                 contentDescription = "Ganti Kamera TPP atau FPP",
                 onClick = { viewModel.toggleCameraMode() },
-                visualSize = 40.dp,
+                visualSize = 36.dp,
                 badgeText = if (state.cameraMode == CameraMode.THIRD_PERSON) "TPP" else "FPP",
                 badgeColor = DenzNeonCyan,
                 modifier = Modifier.testTag("arena_camera_switch"),
@@ -348,7 +342,7 @@ fun BattleArenaScreen(
                   camZoomPreset = (camZoomPreset + 1) % zoomDists.size
                   controller.setCameraDistance(zoomDists[camZoomPreset])
                 },
-                visualSize = 40.dp,
+                visualSize = 36.dp,
                 badgeText = zoomBadges[camZoomPreset],
                 badgeColor = DenzGold,
                 modifier = Modifier.testTag("arena_camera_zoom"),
@@ -357,7 +351,7 @@ fun BattleArenaScreen(
                 iconRes = R.drawable.ic_hud_settings,
                 contentDescription = "Pengaturan Arena dan GFX",
                 onClick = { showSettingsDialog = true },
-                visualSize = 40.dp,
+                visualSize = 36.dp,
                 modifier = Modifier.testTag("arena_settings_button"),
               )
               TacticalHudControlButton(
@@ -376,136 +370,154 @@ fun BattleArenaScreen(
             }
           }
 
-          // --- BOTTOM TACTICAL CONTROLS: Joystick (Left) | Weapons & Combat Cluster (Right) ---
+          // --- BOTTOM-LEFT: Multi-touch Virtual Joystick (lifted cleanly above compact bottom-left statusPill) ---
+          VirtualJoystick(
+            onMove = { x, y ->
+              controller.setJoystick(x, y)
+              viewModel.handleJoystickInput(x, y)
+            },
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 22.dp),
+          )
+
+          // --- RIGHT-MIDDLE: Vertical Weapon Column below top-right camera/zoom/settings icons ---
+          TacticalWeaponSlots(
+            activeWeapon = state.arenaWeapon,
+            vertical = true,
+            onSelectWeapon = { weapon ->
+              viewModel.setArenaWeapon(weapon)
+              if (weapon.wireId == "none") controller.hideWeapon()
+              else controller.setWeapon(weapon.wireId)
+            },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 16.dp),
+          )
+
+          // --- RIGHT-LOWER UTILITY ROW: Medkit (TopEnd badge), Backpack, Interact, Revive (left of Jump & weapon col) ---
           Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 104.dp, bottom = 136.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            VirtualJoystick(
-              onMove = { x, y ->
-                controller.setJoystick(x, y)
-                viewModel.handleJoystickInput(x, y)
-              },
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_revive,
+              contentDescription = "Revive Rekan",
+              onClick = { controller.triggerRevive() },
+              visualSize = 44.dp,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              highlighted = teammateNeedsRevive,
+              borderColor = if (teammateNeedsRevive) DenzEmerald else Color.White.copy(alpha = 0.25f),
+              modifier = Modifier.testTag("btn_arena_revive"),
             )
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_interact,
+              contentDescription = "Interaksi atau Ambil Item",
+              onClick = { controller.triggerInteract() },
+              visualSize = 44.dp,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              modifier = Modifier.testTag("btn_arena_interact"),
+            )
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_backpack,
+              contentDescription = "Tas Inventory",
+              onClick = { showBackpackDialog = true },
+              visualSize = 44.dp,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              modifier = Modifier.testTag("btn_arena_backpack"),
+            )
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_medkit,
+              contentDescription = "Gunakan Medkit Elixir",
+              onClick = { viewModel.useElixir() },
+              visualSize = 44.dp,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              badgeText = "$elixirQty",
+              badgeColor = if (elixirQty > 0) DenzEmerald else DenzCrimson,
+              badgeAlignment = Alignment.TopEnd,
+              enabled = elixirQty > 0,
+              modifier = Modifier.testTag("btn_use_elixir"),
+            )
+          }
 
-            Column(
-              horizontalAlignment = Alignment.End,
-              verticalArrangement = Arrangement.spacedBy(2.dp),
+          // --- BOTTOM-RIGHT COMBAT CLUSTER (Anchored to bottomEnd with 16dp safe margin) ---
+          // Fire (80dp) corner | Jump (52dp) above Fire | Defend (52dp) left of Fire | Nova (52dp) left of Defend | AUTO above Nova
+          Box(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+          ) {
+            // AUTO toggle positioned cleanly above Nova (clear of Defend & Utility row)
+            Box(
+              modifier =
+                Modifier.align(Alignment.BottomEnd)
+                  .padding(end = 152.dp, bottom = 62.dp)
+                  .minimumInteractiveComponentSize()
+                  .height(48.dp)
+                  .testTag("btn_arena_autofire_toggle")
+                  .clickable { autoFireEnabled = !autoFireEnabled },
+              contentAlignment = Alignment.Center,
             ) {
-              // Compact weapon slots strip (gold border for active, translucent dark glass for inactive)
-              TacticalWeaponSlots(
-                activeWeapon = state.arenaWeapon,
-                onSelectWeapon = { weapon ->
-                  viewModel.setArenaWeapon(weapon)
-                  if (weapon.wireId == "none") controller.hideWeapon()
-                  else controller.setWeapon(weapon.wireId)
-                },
-              )
-
-              // Secondary tactical utility row: Revive (contextual), Backpack, Medkit, Interact, Jump
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (autoFireEnabled) DenzCrimson.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, if (autoFireEnabled) DenzGold else Color.White.copy(alpha = 0.30f)),
               ) {
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_revive,
-                  contentDescription = "Revive Rekan",
-                  onClick = { controller.triggerRevive() },
-                  visualSize = 42.dp,
-                  highlighted = teammateNeedsRevive,
-                  borderColor = if (teammateNeedsRevive) DenzEmerald else Color.White.copy(alpha = 0.22f),
-                  modifier = Modifier.testTag("btn_arena_revive"),
-                )
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_backpack,
-                  contentDescription = "Tas Inventory",
-                  onClick = { showBackpackDialog = true },
-                  visualSize = 42.dp,
-                  modifier = Modifier.testTag("btn_arena_backpack"),
-                )
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_medkit,
-                  contentDescription = "Gunakan Medkit Elixir",
-                  onClick = { viewModel.useElixir() },
-                  visualSize = 42.dp,
-                  badgeText = "$elixirQty",
-                  badgeColor = if (elixirQty > 0) DenzEmerald else DenzCrimson,
-                  enabled = elixirQty > 0,
-                  modifier = Modifier.testTag("btn_use_elixir"),
-                )
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_interact,
-                  contentDescription = "Interaksi atau Ambil Item",
-                  onClick = { controller.triggerInteract() },
-                  visualSize = 42.dp,
-                  modifier = Modifier.testTag("btn_arena_interact"),
-                )
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_jump,
-                  contentDescription = "Lompat",
-                  onClick = { controller.triggerJump() },
-                  visualSize = 42.dp,
-                  modifier = Modifier.testTag("btn_arena_jump"),
-                )
-              }
-
-              // Primary combat arc: Auto-fire toggle | Nova (with cooldown) | Defend shield | Fire (tap/hold)
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Box(
-                  modifier =
-                    Modifier.minimumInteractiveComponentSize()
-                      .height(48.dp)
-                      .testTag("btn_arena_autofire_toggle")
-                      .clickable { autoFireEnabled = !autoFireEnabled },
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (autoFireEnabled) DenzCrimson.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.44f),
-                    border = BorderStroke(1.dp, if (autoFireEnabled) DenzGold else Color.White.copy(alpha = 0.28f)),
-                  ) {
-                    Text(
-                      text = if (autoFireEnabled) "AUTO ON" else "AUTO",
-                      color = if (autoFireEnabled) Color.White else Color.White.copy(alpha = 0.75f),
-                      fontSize = 8.5.sp,
-                      fontWeight = FontWeight.Bold,
-                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                    )
-                  }
-                }
-
-                TacticalNovaButton(
-                  cooldownRemainingSec = novaCooldownSec,
-                  totalCooldownSec = NOVA_COOLDOWN_SEC,
-                  onTrigger = {
-                    controller.triggerSkill()
-                    novaCooldownSec = NOVA_COOLDOWN_SEC
-                  },
-                  modifier = Modifier.testTag("btn_arena_skill"),
-                )
-
-                // ic_hud_defend.png has narrow tall shield artwork inside its square canvas; zoom lightly.
-                TacticalHudIconButton(
-                  iconRes = R.drawable.ic_hud_defend,
-                  contentDescription = "Bertahan dengan Perisai",
-                  onClick = { controller.triggerDefend() },
-                  visualSize = 48.dp,
-                  iconScale = 1.48f,
-                  borderColor = DenzNeonCyan.copy(alpha = 0.55f),
-                  modifier = Modifier.testTag("btn_arena_defend"),
-                )
-
-                TacticalFireButton(
-                  activeWeapon = state.arenaWeapon,
-                  autoFireEnabled = autoFireEnabled,
-                  onFire = { controller.triggerAttack() },
+                Text(
+                  text = if (autoFireEnabled) "AUTO ON" else "AUTO",
+                  color = if (autoFireEnabled) Color.White else Color.White.copy(alpha = 0.85f),
+                  fontSize = 8.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                 )
               }
             }
+
+            // Nova skill (52dp) to the left of Defend with 10dp gap
+            TacticalNovaButton(
+              cooldownRemainingSec = novaCooldownSec,
+              totalCooldownSec = NOVA_COOLDOWN_SEC,
+              onTrigger = {
+                controller.triggerSkill()
+                novaCooldownSec = NOVA_COOLDOWN_SEC
+              },
+              modifier =
+                Modifier.align(Alignment.BottomEnd)
+                  .padding(end = 152.dp)
+                  .testTag("btn_arena_skill"),
+            )
+
+            // Defend shield (52dp) to the left of Fire with 10dp gap
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_defend,
+              contentDescription = "Bertahan dengan Perisai",
+              onClick = { controller.triggerDefend() },
+              visualSize = 52.dp,
+              iconScale = 1.48f,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              borderColor = DenzNeonCyan.copy(alpha = 0.55f),
+              modifier =
+                Modifier.align(Alignment.BottomEnd)
+                  .padding(end = 90.dp)
+                  .testTag("btn_arena_defend"),
+            )
+
+            // Jump (52dp) above-right of Fire with 8dp gap
+            TacticalHudIconButton(
+              iconRes = R.drawable.ic_hud_jump,
+              contentDescription = "Lompat",
+              onClick = { controller.triggerJump() },
+              visualSize = 52.dp,
+              backingColor = Color.Black.copy(alpha = 0.35f),
+              modifier =
+                Modifier.align(Alignment.BottomEnd)
+                  .padding(bottom = 88.dp)
+                  .testTag("btn_arena_jump"),
+            )
+
+            // Primary Fire button (80dp) anchored right in the bottom-right corner
+            TacticalFireButton(
+              activeWeapon = state.arenaWeapon,
+              autoFireEnabled = autoFireEnabled,
+              onFire = { controller.triggerAttack() },
+              modifier = Modifier.align(Alignment.BottomEnd),
+            )
           }
         }
       }
@@ -526,7 +538,6 @@ fun BattleArenaScreen(
           }
         viewModel.setGraphicsQuality(next)
       },
-      onToggleEngine = { viewModel.toggleRendererEngine() },
       onTriggerEmote = { controller.triggerEmote() },
       onSetVolume = { viewModel.setAudioVolume(it) },
       onToggleMute = { muted ->

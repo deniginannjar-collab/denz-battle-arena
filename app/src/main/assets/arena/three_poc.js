@@ -229,6 +229,10 @@ const state = {
   weaponVisible: true,
   muzzleFlashTimer: 0,
   recoilAmount: 0,
+  cameraShake: 0,
+  aimHoldTimer: 0,
+  aimBlendWeight: 0,
+  firearmGuardLoggedFor: new Set(),
   spectatorReady: false,
   spectatorClip: null,
   celebrationActive: false,
@@ -246,6 +250,7 @@ const state = {
     ariseTimer: 0,
     emoteTimer: 0,
     attackTimer: 0,
+    fireTimer: 0,
     skillTimer: 0,
     defendTimer: 0,
     walkPhase: 0,
@@ -286,8 +291,11 @@ let spectatorMixer = null;
 let spectatorAction = null;
 let weaponSocketRight = null;
 let weaponPivot = null;
+let heroRightArmBone = null;
+let heroRightHandBone = null;
 const weaponMeshes = new Map();
 const weaponMuzzleFlashes = [];
+const activeTracers = [];
 let weaponBasePos = new THREE.Vector3(0.005, 0.068, 0.002);
 let weaponBaseRot = new THREE.Euler(Math.PI + 0.25, 0.0, 0.0);
 let gltfCrystalGroup = null;
@@ -624,17 +632,85 @@ function getWeaponInfo() {
   };
 }
 
+const MELEE_CLIP_PATTERN = /attack|slash|swing|sword|blade|strike|cleave|melee/i;
+
+function isFirearmClipCompatible(clipName) {
+  if (!clipName) return false;
+  if (MELEE_CLIP_PATTERN.test(clipName)) return false;
+  return /shoot|fire|gun|pistol|rifle|shotgun|aim/i.test(clipName);
+}
+
+function findArmBone(bones, names) {
+  const lowered = names.map((n) => n.toLowerCase());
+  return bones.find((b) => lowered.includes(String(b.name || '').trim().toLowerCase())) || null;
+}
+
+function spawnBulletTracer() {
+  if (!scene || !state.weaponVisible || state.weaponType === 'none') return;
+  const activeFlash = weaponMuzzleFlashes.find((f) => f.parent && f.parent.visible);
+  const startPos = new THREE.Vector3();
+  if (activeFlash) {
+    activeFlash.updateWorldMatrix(true, false);
+    activeFlash.getWorldPosition(startPos);
+  } else {
+    startPos.set(
+      state.player.x + Math.sin(state.player.yaw) * 0.65,
+      state.player.y + 1.32,
+      state.player.z + Math.cos(state.player.yaw) * 0.65
+    );
+  }
+
+  const fwdX = Math.sin(state.player.yaw);
+  const fwdZ = Math.cos(state.player.yaw);
+  const range = state.weaponType === 'rifle' ? 14.0 : (state.weaponType === 'pistol' ? 11.0 : 8.5);
+  const pelletCount = state.weaponType === 'shotgun' ? 4 : 1;
+  const baseSpread = state.weaponType === 'shotgun' ? 0.09 : (state.weaponType === 'pistol' ? 0.018 : 0.012);
+
+  for (let i = 0; i < pelletCount; i++) {
+    const spreadAngle = (Math.random() - 0.5) * 2 * baseSpread;
+    const cosS = Math.cos(spreadAngle);
+    const sinS = Math.sin(spreadAngle);
+    const dirX = fwdX * cosS - fwdZ * sinS;
+    const dirZ = fwdX * sinS + fwdZ * cosS;
+    const endPos = new THREE.Vector3(
+      startPos.x + dirX * range,
+      startPos.y + (Math.random() - 0.5) * (state.weaponType === 'shotgun' ? 0.45 : 0.08),
+      startPos.z + dirZ * range
+    );
+
+    const delta = new THREE.Vector3().subVectors(endPos, startPos);
+    const length = Math.max(0.2, delta.length());
+    const geo = new THREE.BoxGeometry(0.022, 0.022, length);
+    const mat = new THREE.MeshBasicMaterial({
+      color: state.weaponType === 'shotgun' ? 0xffc166 : 0xffe8a3,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(geo, mat);
+    beam.position.copy(startPos).addScaledVector(delta, 0.5);
+    beam.lookAt(endPos);
+    scene.add(beam);
+    activeTracers.push({ mesh: beam, life: 0.085, maxLife: 0.085 });
+  }
+}
+
 function triggerMuzzleFlashAndRecoil() {
   if (!state.weaponVisible || state.weaponType === 'none') return;
-  state.muzzleFlashTimer = 0.09;
-  state.recoilAmount = state.weaponType === 'shotgun' ? 1.0 : (state.weaponType === 'rifle' ? 0.72 : 0.55);
+  state.muzzleFlashTimer = 0.095;
+  const power = state.weaponType === 'shotgun' ? 1.0 : (state.weaponType === 'rifle' ? 0.72 : 0.52);
+  state.recoilAmount = power;
+  state.cameraShake = Math.max(state.cameraShake, power * 0.85);
+  state.aimHoldTimer = 1.25;
   for (const flash of weaponMuzzleFlashes) {
     const parentActive = flash.parent && flash.parent.visible;
     flash.visible = !!parentActive;
     if (parentActive) {
       flash.rotation.z = Math.random() * Math.PI * 2;
+      flash.scale.setScalar(state.weaponType === 'shotgun' ? 1.28 : (state.weaponType === 'rifle' ? 1.05 : 0.85));
     }
   }
+  spawnBulletTracer();
 }
 
 function triggerAriseSequence(durationOverride = null) {
@@ -1011,6 +1087,8 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   }
 
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
+  heroRightHandBone = rightHandBone;
+  heroRightArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']) : null;
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
   const invScale = heroRoot.scale.x > 0.0001 ? (1.0 / heroRoot.scale.x) : 1.0;
@@ -1453,13 +1531,29 @@ try {
     },
     triggerAttack() {
       if (state.player.isDead) return;
-      state.player.attackTimer = 0.65;
       const isArmed = state.weaponVisible && state.weaponType !== 'none';
       if (isArmed) {
-        const atkKey = findAnimKeyByKeywords(['attack', 'slash', 'swing', 'punch', 'hit', 'strike']);
-        if (atkKey) playHeroAnimation(atkKey, 0.15, true, 1.6);
+        // Dedicated firearm FIRE state — never play wide melee sword-swing clips on rifles/pistols/shotguns.
+        state.player.fireTimer = 0.22;
+        state.aimHoldTimer = 1.25;
+        state.player.attackTimer = 0;
+
+        const firearmClip = findAnimKeyByKeywords(['shoot', 'fire', 'gun', 'pistol', 'rifle', 'shotgun', 'aim']);
+        if (firearmClip && isFirearmClipCompatible(firearmClip)) {
+          playHeroAnimation(firearmClip, 0.12, true, 1.25);
+        } else {
+          const fallbackBlocked = findAnimKeyByKeywords(['attack', 'slash', 'swing']);
+          if (!state.firearmGuardLoggedFor.has(state.weaponType)) {
+            state.firearmGuardLoggedFor.add(state.weaponType);
+            console.log(
+              `[DenzThreePOC][FirearmGuard] Blocking melee clip "${fallbackBlocked || 'none'}" for firearm "${state.weaponType}"; using forward aim pose + procedural recoil + tracer.`
+            );
+          }
+        }
         triggerMuzzleFlashAndRecoil();
       } else {
+        // Unarmed melee boxing punch
+        state.player.attackTimer = 0.65;
         const unarmedAtkKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'punch', 'attack']);
         if (unarmedAtkKey) playHeroAnimation(unarmedAtkKey, 0.18, false, 1.0);
       }
@@ -1560,6 +1654,9 @@ try {
     }
 
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
+    if (p.fireTimer > 0) p.fireTimer = Math.max(0, p.fireTimer - dt);
+    if (state.aimHoldTimer > 0) state.aimHoldTimer = Math.max(0, state.aimHoldTimer - dt);
+    if (state.cameraShake > 0) state.cameraShake = Math.max(0, state.cameraShake - dt * 8.5);
     if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
     if (p.defendTimer > 0) p.defendTimer = Math.max(0, p.defendTimer - dt);
     if (p.emoteTimer > 0) p.emoteTimer = Math.max(0, p.emoteTimer - dt);
@@ -1633,7 +1730,17 @@ try {
       let weaponSwingY = 0;
       let weaponSwingZ = 0;
 
-      if (p.attackTimer > 0 || p.skillTimer > 0) {
+      const isFirearmActive = state.weaponVisible && state.weaponType !== 'none';
+      if (isFirearmActive && (p.fireTimer > 0 || state.aimHoldTimer > 0)) {
+        // Stable firearm recoil stance — zero horizontal sword-slash swing.
+        const kick = state.recoilAmount;
+        targetPosZ = -kick * 0.055;
+        targetRotX = -kick * 0.06;
+        targetRotY = -0.10;
+        weaponSwingX = -kick * 0.14;
+        weaponSwingY = 0;
+        weaponSwingZ = 0;
+      } else if ((!isFirearmActive && p.attackTimer > 0) || p.skillTimer > 0) {
         const totalDur = p.skillTimer > 0 ? 0.65 : 0.45;
         const rem = p.skillTimer > 0 ? p.skillTimer : p.attackTimer;
         const prog = Math.max(0, Math.min(1, 1 - rem / totalDur));
@@ -1698,18 +1805,73 @@ try {
       }
     }
 
+    // Axis-agnostic upper-body forward aim pose overlay after heroMixer.update(dt)
+    const shouldAim = state.weaponVisible && state.weaponType !== 'none' && !p.isDead && state.aimHoldTimer > 0 && p.defendTimer <= 0 && p.emoteTimer <= 0;
+    const targetAimWeight = shouldAim ? 0.72 : 0.0;
+    state.aimBlendWeight += (targetAimWeight - state.aimBlendWeight) * Math.min(1, dt * 12);
+    if (heroRightArmBone && heroRightHandBone && state.aimBlendWeight > 0.01) {
+      heroRightArmBone.updateWorldMatrix(true, false);
+      heroRightHandBone.updateWorldMatrix(true, false);
+      const shoulderWorld = new THREE.Vector3();
+      const handWorld = new THREE.Vector3();
+      heroRightArmBone.getWorldPosition(shoulderWorld);
+      heroRightHandBone.getWorldPosition(handWorld);
+      const curDir = new THREE.Vector3().subVectors(handWorld, shoulderWorld);
+      if (curDir.lengthSq() > 0.0001) {
+        curDir.normalize();
+        const aimDir = new THREE.Vector3(
+          Math.sin(p.yaw),
+          0.06 + state.recoilAmount * 0.14,
+          Math.cos(p.yaw)
+        ).normalize();
+        const deltaWorldQuat = new THREE.Quaternion().setFromUnitVectors(curDir, aimDir);
+        const curWorldQuat = new THREE.Quaternion();
+        heroRightArmBone.getWorldQuaternion(curWorldQuat);
+        const targetWorldQuat = deltaWorldQuat.multiply(curWorldQuat);
+        const parentWorldQuat = new THREE.Quaternion();
+        if (heroRightArmBone.parent) {
+          heroRightArmBone.parent.getWorldQuaternion(parentWorldQuat);
+          parentWorldQuat.invert();
+        }
+        const targetLocalQuat = parentWorldQuat.multiply(targetWorldQuat);
+        heroRightArmBone.quaternion.slerp(targetLocalQuat, state.aimBlendWeight);
+      }
+    }
+
     if (state.muzzleFlashTimer > 0) {
       state.muzzleFlashTimer = Math.max(0, state.muzzleFlashTimer - dt);
       if (state.muzzleFlashTimer <= 0) {
         for (const flash of weaponMuzzleFlashes) flash.visible = false;
       }
     }
-    if (weaponPivot) {
-      if (state.recoilAmount > 0) {
-        state.recoilAmount = Math.max(0, state.recoilAmount - dt * 7.5);
+
+    // Update & dispose fading bullet tracer beams
+    for (let i = activeTracers.length - 1; i >= 0; i--) {
+      const tr = activeTracers[i];
+      tr.life -= dt;
+      if (tr.life <= 0) {
+        if (scene) scene.remove(tr.mesh);
+        if (tr.mesh.geometry) tr.mesh.geometry.dispose();
+        if (tr.mesh.material) tr.mesh.material.dispose();
+        activeTracers.splice(i, 1);
+      } else if (tr.mesh.material) {
+        tr.mesh.material.opacity = Math.max(0, tr.life / tr.maxLife) * 0.92;
       }
-      weaponPivot.position.z = -state.recoilAmount * 0.045;
-      weaponPivot.rotation.x = -state.recoilAmount * 0.16;
+    }
+
+    if (state.recoilAmount > 0) {
+      state.recoilAmount = Math.max(0, state.recoilAmount - dt * 8.5);
+    }
+    if (weaponSocketRight) {
+      // Crisp procedural kickback along z + upward muzzle pitch on weaponSocketRight
+      weaponSocketRight.position.z = weaponBasePos.z - state.recoilAmount * 0.055;
+      if (state.socketMode === 'BONE_RIGHT_HAND') {
+        weaponSocketRight.rotation.x = weaponBaseRot.x - state.recoilAmount * 0.14;
+      }
+    }
+    if (weaponPivot) {
+      weaponPivot.position.z = -state.recoilAmount * 0.048;
+      weaponPivot.rotation.x = -state.recoilAmount * 0.18;
     }
 
     if (gltfCrystalGroup) {
@@ -1733,21 +1895,24 @@ try {
       monsterMesh.material.color.setHex(0x45a85f);
     }
 
+    const shakeAmp = state.cameraShake * 0.085;
+    const shakeX = shakeAmp > 0.001 ? (Math.random() - 0.5) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0.001 ? Math.abs(Math.random() * shakeAmp * 0.9) : 0;
     if (state.cameraMode === 'FIRST_PERSON') {
       playerGroup.visible = false;
-      camera.position.set(p.x, p.y + 1.62, p.z);
+      camera.position.set(p.x + shakeX, p.y + 1.62 + shakeY, p.z);
       camera.lookAt(
         p.x + Math.sin(state.camYaw) * 6,
-        p.y + 1.62 - Math.sin(state.camPitch) * 3,
+        p.y + 1.62 - Math.sin(state.camPitch) * 3 + state.cameraShake * 0.12,
         p.z + Math.cos(state.camYaw) * 6
       );
     } else {
       playerGroup.visible = true;
-      const cx = p.x - Math.sin(state.camYaw) * state.camDist;
+      const cx = p.x - Math.sin(state.camYaw) * state.camDist + shakeX;
       const cz = p.z - Math.cos(state.camYaw) * state.camDist;
-      const cy = p.y + 2.0 + Math.sin(state.camPitch) * (state.camDist * 0.7);
+      const cy = p.y + 2.0 + Math.sin(state.camPitch) * (state.camDist * 0.7) + shakeY;
       camera.position.set(cx, cy, cz);
-      camera.lookAt(p.x, p.y + 1.15, p.z);
+      camera.lookAt(p.x, p.y + 1.15 + state.cameraShake * 0.05, p.z);
     }
 
     renderer.render(scene, camera);
@@ -1758,18 +1923,14 @@ try {
       notifyHost('READY', { renderer: `Three.js r${THREE.REVISION} (${state.gltfStatus})` });
     }
     if (statusPill) {
-      let heroBadge = 'LETAKKAN soldier_sf.glb -> assets/models/';
       if (state.heroStatus === 'HERO_GLB_READY') {
-        const trisK = `${(state.heroTriangles / 1000).toFixed(1)}k tris`;
-        const rigTag = state.heroHasRig
-          ? `${state.heroBones.length} bones`
-          : 'Static+Proc';
-        const weaponTag = state.weaponVisible ? state.weaponType.toUpperCase() : 'UNARMED';
-        const animCountTag = state.heroAnimations.length > 0 ? ` • ${state.heroAnimations.length} clips` : '';
-        const animTag = state.activeAnimName ? ` • [${state.activeAnimIndex}] ${state.activeAnimName}` : '';
-        heroBadge = `${state.heroModelLabel.toUpperCase()} OK (${trisK} • ${rigTag} • ${weaponTag}${animCountTag}${animTag})`;
+        const wTag = state.weaponVisible ? state.weaponType.toUpperCase() : 'UNARMED';
+        const animCountTag = state.heroAnimations.length > 0 ? ` • ${state.heroAnimations.length}c` : '';
+        const camTag = state.cameraMode === 'FIRST_PERSON' ? 'FP' : 'TP';
+        statusPill.textContent = `r${THREE.REVISION} • ${wTag}${animCountTag} • ${camTag}`;
+      } else {
+        statusPill.textContent = `r${THREE.REVISION} • ${state.heroStatus}`;
       }
-      statusPill.textContent = `THREE.JS r${THREE.REVISION} • ${heroBadge} • ${state.cameraMode === 'FIRST_PERSON' ? 'FP' : 'TP'} • ${state.quality}`;
     }
     if (tick % 15 === 0) {
       notifyHost('POSITION', { x: p.x, z: p.z, yaw: p.yaw });

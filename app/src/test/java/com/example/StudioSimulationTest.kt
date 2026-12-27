@@ -97,28 +97,21 @@ class StudioSimulationTest {
   }
 
   @Test
-  fun arenaAssetsContainValidPipelineLoadingErrorAndFallback() {
+  fun arenaUsesThreeJsPocExclusivelyWithoutLegacyAssets() {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val assets = context.assets
 
-    val indexHtml = assets.open("arena/index.html").bufferedReader().use { it.readText() }
-    val charsJs = assets.open("arena/characters.js").bufferedReader().use { it.readText() }
-    val engineJs = assets.open("arena/engine.js").bufferedReader().use { it.readText() }
-    val texturesJs = assets.open("arena/textures.js").bufferedReader().use { it.readText() }
+    val pocHtml = assets.open("arena/three_poc.html").bufferedReader().use { it.readText() }
+    val pocJs = assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    val arenaFiles = assets.list("arena")?.toSet() ?: emptySet()
 
-    assertTrue(indexHtml.contains("loadingOverlay"))
-    assertTrue(indexHtml.contains("errorBanner"))
-    assertTrue(!indexHtml.contains("#163d2b"))
+    assertTrue(pocHtml.contains("loadingOverlay"))
+    assertTrue(pocHtml.contains("errorBanner"))
+    assertTrue(pocHtml.contains("statusPill"))
+    assertTrue(pocJs.contains("READY"))
 
-    // Regression guard: draw, meshes, textures, vp, time must be destructured from ctx, not opts
-    assertTrue(charsJs.contains("= ctx || {}"))
-    assertTrue(texturesJs.contains("white"))
-
-    // Engine must transition READY, guard grass/tree bounds, avoid GLSL ES 3.00 mat3(uModel), and include 3D fallback
-    assertTrue(engineJs.contains("markReady"))
-    assertTrue(engineJs.contains("renderSoftware3DFallback"))
-    assertTrue(engineJs.contains("Math.min(grassLimit, state.grass.length)"))
-    assertTrue(!engineJs.contains("mat3(uModel)"))
+    assertTrue("Legacy index.html must be removed", !arenaFiles.contains("index.html"))
+    assertTrue("Legacy engine.js must be removed", !arenaFiles.contains("engine.js"))
   }
 
   @Test
@@ -169,9 +162,7 @@ class StudioSimulationTest {
     assertEquals(null, blockedTraversal)
 
     val pocHtml = context.assets.open("arena/three_poc.html").bufferedReader().use { it.readText() }
-    val legacyHtml = context.assets.open("arena/index.html").bufferedReader().use { it.readText() }
     assertTrue(pocHtml.contains("viewport-fit=cover"))
-    assertTrue(legacyHtml.contains("viewport-fit=cover"))
 
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
     assertTrue(pocJs.contains("GLTFLoader"))
@@ -308,7 +299,25 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("btn_arena_defend").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
 
-    // Weapon slot switching
+    // Weapon slot switching (full SHOTGUN label, vertical right-middle column clear of Jump & utility row)
+    composeRule.onNodeWithText("SHOTGUN").assertIsDisplayed()
+    val pistolBounds = composeRule.onNodeWithTag("arena_weapon_slot_pistol").fetchSemanticsNode().boundsInRoot
+    val unarmedBounds = composeRule.onNodeWithTag("arena_weapon_slot_none").fetchSemanticsNode().boundsInRoot
+    val jumpBounds = composeRule.onNodeWithTag("btn_arena_jump").fetchSemanticsNode().boundsInRoot
+    val fireBounds = composeRule.onNodeWithTag("btn_arena_attack").fetchSemanticsNode().boundsInRoot
+    val defendBounds = composeRule.onNodeWithTag("btn_arena_defend").fetchSemanticsNode().boundsInRoot
+    val novaBounds = composeRule.onNodeWithTag("btn_arena_skill").fetchSemanticsNode().boundsInRoot
+    val medkitBounds = composeRule.onNodeWithTag("btn_use_elixir").fetchSemanticsNode().boundsInRoot
+    val endBounds = composeRule.onNodeWithTag("arena_exit_to_studio").fetchSemanticsNode().boundsInRoot
+    assertTrue("Top-right controls must fit without clipping", endBounds.right <= 801f)
+    assertTrue("Weapon column should stack vertically", pistolBounds.bottom <= unarmedBounds.top + 1f)
+    assertTrue("Weapon column must sit above Jump button", unarmedBounds.bottom <= jumpBounds.top + 2f)
+    assertTrue("Utility row must sit left of weapon column", medkitBounds.right <= pistolBounds.left + 2f)
+    assertTrue("Defend must sit left of Fire", defendBounds.right <= fireBounds.left + 2f)
+    assertTrue("Nova must sit left of Defend", novaBounds.right <= defendBounds.left + 2f)
+    assertTrue("Jump must sit above Fire", jumpBounds.bottom <= fireBounds.top + 2f)
+    assertTrue("Fire button must be larger than Defend", fireBounds.width > defendBounds.width)
+
     assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
     composeRule.onNodeWithTag("arena_weapon_slot_rifle").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
@@ -325,16 +334,15 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("arena_backpack_dialog").assertIsDisplayed()
     composeRule.onNodeWithText("Tutup").performClick()
 
-    // Settings dialog exposes GFX, Engine toggle, and Emote
+    // Settings dialog exposes GFX, Emote, Audio SFX, Tutup — NO legacy engine toggle
     composeRule.onNodeWithTag("arena_settings_button").performClick()
     composeRule.onNodeWithTag("arena_settings_dialog").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_graphics_cycle").assertIsDisplayed()
-    composeRule.onNodeWithTag("arena_engine_toggle").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_emote").assertIsDisplayed()
-
-    assertEquals(com.example.domain.model.RendererEngine.LEGACY, vm.uiState.value.rendererEngine)
-    composeRule.onNodeWithTag("arena_engine_toggle").performClick()
-    assertEquals(com.example.domain.model.RendererEngine.THREE_POC, vm.uiState.value.rendererEngine)
+    composeRule.onNodeWithText("Audio SFX").assertIsDisplayed()
+    composeRule.onNodeWithText("Tutup").assertIsDisplayed()
+    composeRule.onNodeWithTag("arena_engine_toggle").assertDoesNotExist()
+    composeRule.onNodeWithText("Legacy 3D").assertDoesNotExist()
 
     composeRule.onNodeWithTag("arena_graphics_cycle").performClick()
     assertEquals(com.example.domain.model.GraphicsQuality.HIGH, vm.uiState.value.graphicsQuality)
@@ -350,6 +358,17 @@ class ArenaLandscapeUiTest {
     assertEquals("E", com.example.ui.studio.headingCardinal(90f))
     assertEquals("S", com.example.ui.studio.headingCardinal(180f))
     assertEquals("W", com.example.ui.studio.headingCardinal(270f))
+  }
+
+  @Test
+  fun threePocGuardsFirearmsAgainstMeleeSwordSwing() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue(pocJs.contains("isFirearmClipCompatible"))
+    assertTrue(pocJs.contains("spawnBulletTracer"))
+    assertTrue(pocJs.contains("aimHoldTimer"))
+    assertTrue(pocJs.contains("cameraShake"))
+    assertTrue(pocJs.contains("FirearmGuard"))
   }
 
   @Test
@@ -487,15 +506,16 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithTag("status_pill_world").assertIsDisplayed()
     composeRule.onNodeWithText("TIKTOK: DISCONNECTED").assertIsDisplayed()
 
-    // Center hero soldier image (~30-37% height) & boots tucked slightly behind PILIH KARAKTER
+    // Fixed hero soldier showcase above scrollable panel (must stay pinned during scroll)
+    composeRule.onNodeWithTag("hero_soldier_fixed_stage").assertIsDisplayed()
     composeRule.onNodeWithTag("hero_soldier_full_image").assertIsDisplayed()
     val bgBounds = composeRule.onNodeWithTag("studio_forest_bg_slot").fetchSemanticsNode().boundsInRoot
-    val heroBounds = composeRule.onNodeWithTag("hero_soldier_full_image").fetchSemanticsNode().boundsInRoot
+    val heroBoundsBeforeScroll = composeRule.onNodeWithTag("hero_soldier_full_image").fetchSemanticsNode().boundsInRoot
     val panelBounds = composeRule.onNodeWithTag("panel_select_character").fetchSemanticsNode().boundsInRoot
     val navBounds = composeRule.onNodeWithTag("compact_menu_dashboard").fetchSemanticsNode().boundsInRoot
     assertTrue("Background must extend behind bottom nav", bgBounds.bottom >= navBounds.bottom - 1f)
-    assertTrue("Hero soldier should be proportional (~30-37% screen height)", heroBounds.height in (bgBounds.height * 0.30f)..(bgBounds.height * 0.37f))
-    assertTrue("Hero soldier feet should sit behind/above PILIH KARAKTER", heroBounds.bottom > panelBounds.top && heroBounds.top < panelBounds.top)
+    assertTrue("Hero soldier should be proportional", heroBoundsBeforeScroll.height in (bgBounds.height * 0.24f)..(bgBounds.height * 0.37f))
+    assertTrue("Fixed hero stage should sit above PILIH KARAKTER", heroBoundsBeforeScroll.top < panelBounds.top)
 
     // Character selector panel: only SOLDIER is active with checkmark; empty slots keep SOLDIER active
     composeRule.onNodeWithTag("panel_select_character").assertIsDisplayed()
@@ -531,6 +551,7 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithText("KODE SESI & GABUNG").assertDoesNotExist()
 
     // Bottom 2 cards side-by-side (50% : 50%): HOST AKTIF DI DUNIA & ANTREAN PEMAIN
+    val heroTopBeforeCardScroll = composeRule.onNodeWithTag("hero_soldier_full_image").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
     composeRule.onNodeWithTag("studio_dashboard_list").performScrollToNode(hasTestTag("card_host_active"))
     val hostBounds = composeRule.onNodeWithTag("card_host_active").fetchSemanticsNode().boundsInRoot
     val queueBounds = composeRule.onNodeWithTag("card_player_queue").fetchSemanticsNode().boundsInRoot
@@ -540,6 +561,10 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithText("@Deni_Ginanjar").assertIsDisplayed()
     composeRule.onNodeWithText("ANTREAN PEMAIN").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_invite_player").assertIsDisplayed()
+
+    // Confirm hero soldier did NOT scroll away when scrolling down to HOST / ANTREAN cards
+    val heroBoundsAfterScroll = composeRule.onNodeWithTag("hero_soldier_full_image").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertEquals(heroTopBeforeCardScroll, heroBoundsAfterScroll.top, 1.0f)
 
     // 4 fixed bottom tabs fit cleanly on 360dp phone screen
     composeRule.onNodeWithTag("compact_menu_dashboard").assertIsDisplayed()
