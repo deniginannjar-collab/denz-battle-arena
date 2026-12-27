@@ -111,11 +111,123 @@ function normalizeModelRoot(modelRoot, { targetHeight = null, targetMaxDim = nul
   return finalSize;
 }
 
+/** Pastikan vertexColors mati jika geometry tidak punya atribut color (mencegah warna putih/pucat). */
+function sanitizeMeshMaterials(root, { emissiveIntensityCap = null } = {}) {
+  root.traverse((child) => {
+    if (!child.isMesh) return;
+    const hasColorAttr = Boolean(child.geometry && child.geometry.attributes && child.geometry.attributes.color);
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      if (!hasColorAttr && mat.vertexColors) {
+        mat.vertexColors = false;
+      }
+      if (emissiveIntensityCap !== null && mat.emissiveIntensity !== undefined && mat.emissiveIntensity > emissiveIntensityCap) {
+        mat.emissiveIntensity = emissiveIntensityCap;
+      }
+      mat.needsUpdate = true;
+    }
+  });
+}
+
+/**
+ * Ekstrak tekstur PNG/JPG tertanam dari GLB yang memakai KHR_materials_pbrSpecularGlossiness
+ * (extension yang sudah dihapus dari GLTFLoader Three.js r148+, penyebab pakis fern_01/02 jadi putih!).
+ */
+async function extractSpecGlossMaterialMap(glbBuffer) {
+  const result = new Map();
+  try {
+    const view = new DataView(glbBuffer);
+    if (glbBuffer.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) {
+      return result;
+    }
+    const jsonLen = view.getUint32(12, true);
+    const jsonType = view.getUint32(16, true);
+    if (jsonType !== 0x4e4f534a || 20 + jsonLen > glbBuffer.byteLength) {
+      return result;
+    }
+    const jsonBytes = new Uint8Array(glbBuffer, 20, jsonLen);
+    const gltfJson = JSON.parse(new TextDecoder('utf-8').decode(jsonBytes));
+    const hasSpecGloss = Array.isArray(gltfJson.extensionsUsed) &&
+      gltfJson.extensionsUsed.includes('KHR_materials_pbrSpecularGlossiness');
+    if (!hasSpecGloss || !Array.isArray(gltfJson.materials)) {
+      return result;
+    }
+
+    const binHeaderOffset = 20 + jsonLen;
+    if (binHeaderOffset + 8 > glbBuffer.byteLength) return result;
+    const binLen = view.getUint32(binHeaderOffset, true);
+    const binType = view.getUint32(binHeaderOffset + 4, true);
+    if (binType !== 0x004e4942) return result;
+    const binStart = binHeaderOffset + 8;
+    const binBytes = new Uint8Array(glbBuffer, binStart, Math.min(binLen, glbBuffer.byteLength - binStart));
+
+    const bufferViews = gltfJson.bufferViews || [];
+    const images = gltfJson.images || [];
+    const textures = gltfJson.textures || [];
+    const texLoader = new THREE.TextureLoader();
+    const decodedTexCache = new Map();
+
+    const loadTexByIndex = async (texIdx, isColor) => {
+      if (typeof texIdx !== 'number' || !textures[texIdx]) return null;
+      const cacheKey = `${texIdx}:${isColor ? 'srgb' : 'lin'}`;
+      if (decodedTexCache.has(cacheKey)) return decodedTexCache.get(cacheKey);
+      const srcIdx = textures[texIdx].source;
+      const img = images[srcIdx];
+      if (!img || typeof img.bufferView !== 'number') return null;
+      const bv = bufferViews[img.bufferView];
+      if (!bv) return null;
+      const byteOffset = bv.byteOffset || 0;
+      const slice = binBytes.subarray(byteOffset, byteOffset + bv.byteLength);
+      const mime = img.mimeType || 'image/png';
+      const blob = new Blob([slice], { type: mime });
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const tex = await new Promise((resolve, reject) => {
+          texLoader.load(objUrl, resolve, undefined, reject);
+        });
+        tex.flipY = false; // Sesuai konvensi UV glTF 2.0
+        if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.needsUpdate = true;
+        decodedTexCache.set(cacheKey, tex);
+        return tex;
+      } catch (e) {
+        console.warn(`[DenzMysticForest][SpecGloss] Gagal decode texture #${texIdx}:`, e?.message || e);
+        return null;
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
+    };
+
+    for (const matDef of gltfJson.materials) {
+      const sg = matDef?.extensions?.KHR_materials_pbrSpecularGlossiness;
+      if (!sg) continue;
+      const diffuseTex = sg.diffuseTexture ? await loadTexByIndex(sg.diffuseTexture.index, true) : null;
+      const normalTex = matDef.normalTexture ? await loadTexByIndex(matDef.normalTexture.index, false) : null;
+      const keyName = String(matDef.name || '').trim().toLowerCase();
+      const isAlphaBlend = matDef.alphaMode === 'BLEND' || matDef.alphaMode === 'MASK';
+      result.set(keyName, {
+        name: matDef.name || '',
+        diffuseTex,
+        normalTex,
+        isAlphaBlend,
+        diffuseFactor: sg.diffuseFactor || [1, 1, 1, 1],
+      });
+    }
+  } catch (err) {
+    console.warn('[DenzMysticForest][SpecGloss] Ekstraksi gagal; pakai fallback warna hijau:', err);
+  }
+  return result;
+}
+
 /**
  * Mengekstrak part geometry + material dari model GLB (mendukung multi-mesh/primitive)
  * dan membakar transform lokal terhadap root agar siap dipakai oleh InstancedMesh.
+ * Memperbaiki material KHR_materials_pbrSpecularGlossiness agar pakis tampil hijau bertekstur.
  */
-function extractNormalizedInstancingParts(modelRoot, opts) {
+function extractNormalizedInstancingParts(modelRoot, opts, specGlossMap = null) {
   const normalizedSize = normalizeModelRoot(modelRoot, opts);
   modelRoot.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
@@ -127,23 +239,53 @@ function extractNormalizedInstancingParts(modelRoot, opts) {
     const relMatrix = new THREE.Matrix4().multiplyMatrices(invRoot, child.matrixWorld);
     geom.applyMatrix4(relMatrix);
 
-    // Clone material secara ringan & pastikan alpha/doubleSide aman untuk dedaunan pakis
+    const hasColorAttr = Boolean(geom.attributes && geom.attributes.color);
     const rawMat = Array.isArray(child.material) ? child.material[0] : child.material;
-    let mat = rawMat ? rawMat.clone() : new THREE.MeshStandardMaterial({ color: 0x2f6a3c, roughness: 0.85 });
-    if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
-      mat.side = THREE.DoubleSide;
-      if (mat.map && mat.transparent) {
-        mat.alphaTest = Math.max(mat.alphaTest || 0, 0.32);
+    const matNameKey = String(rawMat?.name || '').trim().toLowerCase();
+    const sgMatch = specGlossMap && specGlossMap.has(matNameKey) ? specGlossMap.get(matNameKey) : null;
+
+    let mat;
+    if (sgMatch && sgMatch.diffuseTex) {
+      mat = new THREE.MeshStandardMaterial({
+        name: sgMatch.name || matNameKey,
+        map: sgMatch.diffuseTex,
+        normalMap: sgMatch.normalTex || null,
+        color: 0xffffff,
+        roughness: 0.86,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+        vertexColors: hasColorAttr,
+        alphaTest: sgMatch.isAlphaBlend ? 0.38 : 0.0,
+        transparent: false,
+      });
+    } else {
+      mat = rawMat ? rawMat.clone() : new THREE.MeshStandardMaterial({ color: 0x2f6b3a, roughness: 0.86 });
+      if (!hasColorAttr) {
+        mat.vertexColors = false;
       }
-      mat.roughness = Math.min(1, Math.max(0.45, mat.roughness ?? 0.82));
+      if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
+        mat.side = THREE.DoubleSide;
+        mat.metalness = 0.0;
+        mat.roughness = Math.min(1, Math.max(0.65, mat.roughness ?? 0.86));
+        if (mat.map) {
+          if (mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = Math.max(mat.alphaTest || 0, 0.38);
+            mat.transparent = false;
+          }
+        } else {
+          // Jangan pernah biarkan pakis tanpa tekstur tampil putih pucat
+          mat.color.setHex(matNameKey.includes('root') ? 0x4b3d2b : 0x2f6b3a);
+        }
+      }
     }
+    mat.needsUpdate = true;
     parts.push({ geometry: geom, material: mat });
   });
 
   return { parts, normalizedSize };
 }
 
-/** Shader gradasi langit Mystic Forest (utamakan ini sebelum dome GLB opsional). */
+/** Shader gradasi langit Mystic Forest (disinkronkan dengan FogExp2, aman di LOW/MEDIUM/HIGH). */
 function createGradientSkyDome(atmosphere) {
   const sunDir = new THREE.Vector3(
     atmosphere.sunDirection.x,
@@ -151,10 +293,11 @@ function createGradientSkyDome(atmosphere) {
     atmosphere.sunDirection.z
   ).normalize();
 
-  const geo = new THREE.SphereGeometry(92, 24, 16);
+  const geo = new THREE.SphereGeometry(140, 28, 18);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: true,
     fog: false,
     uniforms: {
       uTopColor: { value: new THREE.Color(atmosphere.skyTopColor) },
@@ -164,11 +307,10 @@ function createGradientSkyDome(atmosphere) {
       uSunDir: { value: sunDir },
     },
     vertexShader: `
-      varying vec3 vWorldDir;
+      varying vec3 vLocalDir;
       void main() {
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldDir = normalize(position);
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
+        vLocalDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
@@ -177,73 +319,147 @@ function createGradientSkyDome(atmosphere) {
       uniform vec3 uHorizonColor;
       uniform vec3 uSunGlowColor;
       uniform vec3 uSunDir;
-      varying vec3 vWorldDir;
+      varying vec3 vLocalDir;
       void main() {
-        float h = clamp(vWorldDir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.36, h));
-        col = mix(col, uTopColor, smoothstep(0.32, 0.95, h));
-        float sunAmt = max(dot(normalize(vWorldDir), uSunDir), 0.0);
-        col += uSunGlowColor * pow(sunAmt, 14.0) * 0.24;
-        col += uSunGlowColor * pow(sunAmt, 160.0) * 0.45;
+        float h = clamp(vLocalDir.y, 0.0, 1.0);
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
+        col = mix(col, uTopColor, smoothstep(0.24, 0.85, h));
+        float sunAmt = max(dot(normalize(vLocalDir), uSunDir), 0.0);
+        col += uSunGlowColor * pow(sunAmt, 10.0) * 0.22;
+        col += uSunGlowColor * pow(sunAmt, 96.0) * 0.42;
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'MysticForestSkyShaderDome';
-  mesh.renderOrder = -10;
+  mesh.renderOrder = -100;
+  mesh.frustumCulled = false;
   return mesh;
 }
 
-/** Membangun daftar slot batu pembatas secara deterministik untuk menghindari tumpang tindih gerbang. */
+/**
+ * Tekstur tanah hutan lumut prosedural (CanvasTexture 256x256) sebagai fallback visual kaya
+ * apabila ground_moss_{diff,nor,rough}.jpg belum tersedia di assets.
+ */
+function createProceduralMossGroundTexture(repeat = 12) {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#2a472e';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rng = createSeededRandom(90210);
+    // Bercak tanah lembap & lumut hijau tua/muda
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const r = 4 + rng() * 20;
+      const shade = rng();
+      if (shade < 0.45) {
+        ctx.fillStyle = `rgba(34, 62, 34, ${0.18 + rng() * 0.22})`;
+      } else if (shade < 0.78) {
+        ctx.fillStyle = `rgba(56, 94, 48, ${0.14 + rng() * 0.2})`;
+      } else {
+        ctx.fillStyle = `rgba(60, 52, 38, ${0.16 + rng() * 0.18})`;
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Kerikil halus & serat rumput kecil
+    for (let i = 0; i < 900; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const sz = 1 + rng() * 2.4;
+      ctx.fillStyle = rng() > 0.35
+        ? `rgba(74, 118, 60, ${0.22 + rng() * 0.25})`
+        : `rgba(92, 86, 72, ${0.2 + rng() * 0.2})`;
+      ctx.fillRect(x, y, sz, sz);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/** Membangun daftar slot batu pembatas secara deterministik (kluster tengah terlihat + ring luar). */
 function buildRockSlots(layout, tierCfg) {
   const rng = createSeededRandom(layout.seed + 101);
   const spec = layout.assets.rock_moss_01;
-  const overridesById = new Map((spec.slotOverrides || []).map((o) => [o.id, o]));
+  const overrides = spec.slotOverrides || [];
   const totalMax = layout.tiers.HIGH.rockSlots;
   const count = Math.min(totalMax, tierCfg.rockSlots);
-  const gateAngles = [Math.PI * 0.5, -Math.PI * 0.5, 0, Math.PI]; // hindari tepat di bukaan arch
+  const gateAngles = [Math.PI * 0.5, -Math.PI * 0.5, 0, Math.PI];
   const slots = [];
 
   for (let i = 0; i < totalMax; i++) {
     const id = `rock_${String(i).padStart(2, '0')}`;
-    const baseAngle = (i / totalMax) * Math.PI * 2 + (rng() - 0.5) * 0.14;
+    const ov = overrides.find((o) => o.id === id);
+    if (ov) {
+      slots.push({
+        id,
+        x: ov.x,
+        z: ov.z,
+        scale: ov.scale ?? 1.0,
+        rotationY: ov.rotationY ?? 0,
+        offsetY: ov.offsetY ?? -0.16,
+        activeInTier: i < count,
+      });
+      continue;
+    }
+    const baseAngle = ((i - overrides.length) / Math.max(1, totalMax - overrides.length)) * Math.PI * 2 + (rng() - 0.5) * 0.22;
     const isNearGate = gateAngles.some((ga) => {
       const diff = Math.abs(Math.atan2(Math.sin(baseAngle - ga), Math.cos(baseAngle - ga)));
-      return diff < 0.17;
+      return diff < 0.20;
     });
-    const rBase = isNearGate ? layout.zones.perimeterRadiusMax : layout.zones.perimeterRadiusMin + rng() * (layout.zones.perimeterRadiusMax - layout.zones.perimeterRadiusMin);
-    const ov = overridesById.get(id) || {};
+    const useInner = i % 3 === 0 && !isNearGate;
+    const rMin = useInner ? layout.zones.midRockRadiusMin : layout.zones.perimeterRadiusMin;
+    const rMax = useInner ? layout.zones.midRockRadiusMax : layout.zones.perimeterRadiusMax;
+    const rBase = isNearGate ? layout.zones.perimeterRadiusMax : rMin + rng() * (rMax - rMin);
     slots.push({
       id,
-      x: ov.x ?? Math.cos(baseAngle) * rBase,
-      z: ov.z ?? Math.sin(baseAngle) * rBase,
-      scale: ov.scale ?? (0.78 + rng() * 0.72),
-      rotationY: ov.rotationY ?? rng() * Math.PI * 2,
-      offsetY: ov.offsetY ?? -0.18,
+      x: Math.cos(baseAngle) * rBase,
+      z: Math.sin(baseAngle) * rBase,
+      scale: 0.78 + rng() * 0.78,
+      rotationY: rng() * Math.PI * 2,
+      offsetY: -0.16 - rng() * 0.08,
       activeInTier: i < count,
     });
   }
   return slots;
 }
 
-/** Membangun transform deterministik untuk instanced pakis (menghindari area spawn & altar). */
+/** Membangun transform deterministik untuk instanced pakis (menghindari area spawn & tengah altar). */
 function buildFernTransforms(layout, spec, count, seedOffset) {
   const rng = createSeededRandom(layout.seed + seedOffset);
   const transforms = [];
+  const altar = layout.zones.altarCenter;
   let attempts = 0;
 
-  while (transforms.length < count && attempts < count * 8) {
+  while (transforms.length < count && attempts < count * 10) {
     attempts++;
     const angle = rng() * Math.PI * 2;
-    const radius = spec.ringInnerRadius + Math.pow(rng(), 0.72) * (spec.ringOuterRadius - spec.ringInnerRadius);
+    const radius = spec.ringInnerRadius + Math.pow(rng(), 0.70) * (spec.ringOuterRadius - spec.ringInnerRadius);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
-    // Jaga koridor jalur utama utara-selatan tetap bersih dan mudah dilalui
-    if (Math.abs(x) < 2.25 && Math.abs(z) < 16.5) continue;
-    // Jaga radius aman spawn / altar tengah
-    if (Math.hypot(x, z) < layout.zones.spawnSafeRadius + 3.0) continue;
+    // Jaga jalur tengah utara-selatan dan area spawn/altar tetap jelas terlihat
+    if (Math.abs(x) < 2.15 && z > -12.5 && z < 12.5) continue;
+    if (Math.hypot(x, z) < layout.zones.spawnSafeRadius + 1.0) continue;
+    if (Math.hypot(x - altar.x, z - altar.z) < 2.8) continue;
 
     const y = getGroundY(x, z) - 0.03;
     const scale = spec.scaleMin + rng() * (spec.scaleMax - spec.scaleMin);
@@ -284,7 +500,7 @@ function buildInstancedMeshGroup(name, parts, transforms) {
 
 /**
  * Memuat tekstur PBR tanah 1K-JPG secara opsional & non-blocking.
- * Jika file belum tersedia, material lantai lama tetap dipakai tanpa error.
+ * Jika file belum tersedia, mempertahankan tekstur Canvas prosedural lumut/tanah.
  */
 async function tryApplyGroundTextures(assetsBaseUrl, groundMesh, layout) {
   if (!groundMesh || !groundMesh.material) return { applied: false, loaded: [] };
@@ -332,17 +548,12 @@ async function tryApplyGroundTextures(assetsBaseUrl, groundMesh, layout) {
   return { applied: loaded.length > 0, loaded };
 }
 
-/**
- * Mengadaptasi kontur vertex ground plane ke getGroundY(x, z) agar batu, altar,
- * dan pakis menyatu mulus dengan permukaan tanah.
- */
+/** Mengadaptasi kontur vertex ground plane ke getGroundY(x, z). */
 function applyTerrainHeightToGround(groundMesh) {
   if (!groundMesh || !groundMesh.geometry) return;
   const pos = groundMesh.geometry.attributes?.position;
   if (!pos) return;
   for (let i = 0; i < pos.count; i++) {
-    // PlaneGeometry belum dirotasi di koordinat lokal; setelah rotation.x = -PI/2:
-    // worldX = localX, worldZ = -localY, worldY = localZ.
     const lx = pos.getX(i);
     const ly = pos.getY(i);
     pos.setZ(i, getGroundY(lx, -ly));
@@ -375,6 +586,11 @@ export function createMysticForestEnvironment({
     loadedAssets: [],
     failedAssets: [],
     groundTextures: [],
+    groundTexLoaded: false,
+    groundTextureMode: 'FLAT_FALLBACK',
+    skyDomeActive: false,
+    activePoseMode: 'INIT',
+    fallbackUsed: false,
     colliderCount: 0,
     fernInstances: { fern_01: 0, fern_02: 0 },
   };
@@ -422,7 +638,7 @@ export function createMysticForestEnvironment({
       scene.fog = new THREE.FogExp2(atm.fogColor, atm.fogDensity[quality] ?? atm.fogDensity.MEDIUM);
     }
     if (scene.background && scene.background.isColor) {
-      scene.background.setHex(atm.skyMidColor);
+      scene.background.setHex(atm.skyHorizonColor);
     }
     if (lights.hemi) {
       lights.hemi.color.setHex(atm.hemiSkyColor);
@@ -437,12 +653,8 @@ export function createMysticForestEnvironment({
       lights.rimLight.color.setHex(atm.rimColor);
       lights.rimLight.intensity = atm.rimIntensity;
     }
-    if (groundMesh && groundMesh.material && state.groundTextures.length === 0) {
-      groundMesh.material.color.setHex(0x2d5034);
-      groundMesh.material.roughness = 0.94;
-    }
     if (gridHelper && gridHelper.material) {
-      gridHelper.material.opacity = 0.11;
+      gridHelper.material.opacity = 0.08;
     }
   }
 
@@ -513,10 +725,18 @@ export function createMysticForestEnvironment({
     }
     if (skyDome) {
       skyDome.visible = !(panoramaMesh && panoramaMesh.visible);
+      state.skyDomeActive = skyDome.visible;
     }
 
     rebuildFernTier(q);
     rebuildActiveColliders();
+  }
+
+  /** Selaraskan posisi sky dome ke kamera XZ agar tidak pernah terpotong tepi arena. */
+  function update(camera) {
+    if (skyDome && skyDome.visible && camera) {
+      skyDome.position.set(camera.position.x, 0, camera.position.z);
+    }
   }
 
   function resolveCircleCollision(x, z, entityRadius = 0.45) {
@@ -540,19 +760,41 @@ export function createMysticForestEnvironment({
     return { x: outX, z: outZ, collided };
   }
 
+  function setActivePoseMode(mode) {
+    state.activePoseMode = String(mode || 'UNKNOWN');
+  }
+
   async function init() {
     state.status = 'LOADING';
     try {
-      // 1. Pasang shader langit gradasi + fog + pencahayaan + kontur tanah terlebih dulu (non-blocking).
+      // 1. Pasang sky dome shader gradasi + FogExp2 + pencahayaan + kontur tanah + tekstur prosedural awal
       skyDome = createGradientSkyDome(layout.atmosphere);
       envGroup.add(skyDome);
+      state.skyDomeActive = true;
       applyTerrainHeightToGround(groundMesh);
+
+      if (groundMesh && groundMesh.material) {
+        const procTex = createProceduralMossGroundTexture(layout.groundTextures.repeat);
+        if (procTex) {
+          groundMesh.material.map = procTex;
+          groundMesh.material.color.setHex(0xffffff);
+          groundMesh.material.roughness = 0.94;
+          groundMesh.material.needsUpdate = true;
+          state.groundTextureMode = 'PROCEDURAL_CANVAS';
+        } else {
+          groundMesh.material.color.setHex(0x2d5034);
+          groundMesh.material.roughness = 0.94;
+          state.groundTextureMode = 'FLAT_FALLBACK';
+        }
+      }
       applyAtmosphereAndLights(state.quality);
 
-      // 2. Coba muat tekstur tanah 1K-JPG secara paralel tanpa menghalangi load GLB.
+      // 2. Coba muat tekstur tanah 1K-JPG opsional secara paralel (upgrade jika file tersedia)
       tryApplyGroundTextures(assetsBaseUrl, groundMesh, layout).then((res) => {
         if (res.applied) {
           state.groundTextures = res.loaded;
+          state.groundTexLoaded = true;
+          state.groundTextureMode = 'PBR_JPG';
           onStatus({ ...getStatus(), scope: 'GROUND_TEXTURES' });
         }
       });
@@ -569,6 +811,7 @@ export function createMysticForestEnvironment({
           const gltf = await parseGlbBuffer(loader, found.buffer);
           const root = gltf.scene;
           root.name = 'MysticRuneAltar01';
+          sanitizeMeshMaterials(root, { emissiveIntensityCap: spec.emissiveIntensityCap });
           normalizeModelRoot(root, { targetMaxDim: spec.targetMaxDim });
           const slot = spec.slots[0];
           root.scale.multiplyScalar(slot.scale);
@@ -596,6 +839,7 @@ export function createMysticForestEnvironment({
         try {
           const gltf = await parseGlbBuffer(loader, found.buffer);
           const template = gltf.scene;
+          sanitizeMeshMaterials(template);
           normalizeModelRoot(template, { targetHeight: spec.targetHeight });
 
           for (const slot of spec.slots) {
@@ -647,6 +891,7 @@ export function createMysticForestEnvironment({
         try {
           const gltf = await parseGlbBuffer(loader, found.buffer);
           const template = gltf.scene;
+          sanitizeMeshMaterials(template);
           const baseSize = normalizeModelRoot(template, { targetMaxDim: spec.targetMaxDim });
           const baseRadius = Math.max(baseSize.x, baseSize.z) * spec.colliderScale;
           const slots = buildRockSlots(layout, layout.tiers.HIGH);
@@ -687,8 +932,15 @@ export function createMysticForestEnvironment({
           return false;
         }
         try {
-          const gltf = await parseGlbBuffer(loader, found.buffer);
-          const extracted = extractNormalizedInstancingParts(gltf.scene, { targetHeight: spec.targetHeight });
+          const [specGlossMap, gltf] = await Promise.all([
+            extractSpecGlossMaterialMap(found.buffer),
+            parseGlbBuffer(loader, found.buffer),
+          ]);
+          const extracted = extractNormalizedInstancingParts(
+            gltf.scene,
+            { targetHeight: spec.targetHeight },
+            specGlossMap
+          );
           disposeObjectSubtree(gltf.scene);
           if (extracted.parts.length === 0) {
             state.failedAssets.push(spec.file);
@@ -696,7 +948,7 @@ export function createMysticForestEnvironment({
           }
           if (key === 'fern_01') fern01Parts = extracted.parts;
           if (key === 'fern_02') fern02Parts = extracted.parts;
-          state.loadedAssets.push(key);
+          state.loadedAssets.push(specGlossMap.size > 0 ? `${key} (specGloss fixed)` : key);
           return true;
         } catch (err) {
           console.warn(`[DenzMysticForest] Parse ${key} gagal:`, err);
@@ -705,13 +957,11 @@ export function createMysticForestEnvironment({
         }
       };
 
-      // Muat struktur inti terlebih dahulu, lalu vegetasi pakis (dan fern_02 hanya bila diperlukan di HIGH).
       await Promise.all([loadAltar(), loadArches(), loadRocks()]);
       await loadFern('fern_01');
       if (state.quality === 'HIGH') {
         await loadFern('fern_02');
       } else {
-        // Lazy-load fern_02 di latar belakang saat tidak mengganggu frame awal bila user naik ke HIGH nanti
         setTimeout(() => {
           if (!fern02Parts) {
             loadFern('fern_02').then((ok) => {
@@ -753,17 +1003,21 @@ export function createMysticForestEnvironment({
 
       if (state.loadedAssets.length === 0) {
         state.status = 'FALLBACK';
+        state.fallbackUsed = true;
         if (fallbackCrystal) fallbackCrystal.visible = true;
       } else if (state.failedAssets.length > 0) {
         state.status = 'PARTIAL';
+        state.fallbackUsed = true;
       } else {
         state.status = 'READY';
+        state.fallbackUsed = false;
       }
       onStatus(getStatus());
       return getStatus();
     } catch (fatal) {
       console.error('[DenzMysticForest] Fallback ke renderer lama:', fatal);
       state.status = 'FALLBACK';
+      state.fallbackUsed = true;
       if (fallbackCrystal) fallbackCrystal.visible = true;
       onStatus(getStatus());
       return getStatus();
@@ -777,7 +1031,12 @@ export function createMysticForestEnvironment({
       backdropMode: state.backdropMode,
       loadedAssets: [...state.loadedAssets],
       failedAssets: [...state.failedAssets],
+      groundTexLoaded: state.groundTexLoaded,
+      groundTextureMode: state.groundTextureMode,
       groundTextures: [...state.groundTextures],
+      skyDomeActive: state.skyDomeActive,
+      activePoseMode: state.activePoseMode,
+      fallbackUsed: state.fallbackUsed,
       colliderCount: state.colliderCount,
       fernInstances: { ...state.fernInstances },
     };
@@ -786,9 +1045,11 @@ export function createMysticForestEnvironment({
   return {
     root: envGroup,
     init,
+    update,
     applyQuality,
     getGroundY,
     resolveCircleCollision,
+    setActivePoseMode,
     getStatus,
     layout,
   };

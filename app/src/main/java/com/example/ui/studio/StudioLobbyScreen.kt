@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.ArenaCharacterPreset
 import com.example.domain.model.PlayerConnectionState
 import com.example.domain.model.PlayerEntity
 import com.example.domain.model.StudioUiState
@@ -92,6 +93,7 @@ import com.example.domain.model.WorkspaceMode
 import com.example.ui.StudioViewModel
 import com.example.ui.components.DenzGoldCornerCard
 import com.example.ui.components.DenzStatusChip
+import com.example.ui.components.characterPortraitColorFilter
 import com.example.ui.theme.DenzBronzeBright
 import com.example.ui.theme.DenzCrimson
 import com.example.ui.theme.DenzDeepSpace
@@ -538,6 +540,7 @@ private fun MysticForestLobbyStage(
       )
       HostCenterPedestalSlot(
         host = state.hostPlayer,
+        characterPreset = state.selectedCharacter,
         onToggleReady = onToggleHostReady,
         modifier = Modifier.weight(1.22f).fillMaxHeight(),
       )
@@ -566,6 +569,7 @@ private fun MysticForestLobbyStage(
 @Composable
 private fun HostCenterPedestalSlot(
   host: PlayerEntity,
+  characterPreset: ArenaCharacterPreset,
   onToggleReady: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -580,8 +584,9 @@ private fun HostCenterPedestalSlot(
   ) {
     Image(
       painter = painterResource(id = R.drawable.hero_soldier_full),
-      contentDescription = "Host ${host.name}",
+      contentDescription = "Host ${host.name} (${characterPreset.label})",
       contentScale = ContentScale.Fit,
+      colorFilter = characterPortraitColorFilter(characterPreset),
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
     Surface(

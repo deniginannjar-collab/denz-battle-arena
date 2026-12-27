@@ -30,8 +30,8 @@ export function createSeededRandom(seed = 20261227) {
 
 /**
  * Fungsi tinggi permukaan arena (meter).
- * Zona tengah (r < 6.5m) dibuat datar agar spawn pemain, monster, dan rune_altar_01
- * menapak rata; tepian luar memiliki undulasi ringan bernuansa lantai hutan.
+ * Zona tengah (r <= 6.5m) datar agar spawn pemain, altar, dan pergerakan awal
+ * menapak stabil tanpa jitter; tepian luar memiliki kontur hutan halus.
  */
 export function getGroundY(x, z) {
   const dist = Math.hypot(x, z);
@@ -39,9 +39,9 @@ export function getGroundY(x, z) {
   const blend = Math.min(1, (dist - 6.5) / 14.0);
   const smooth = blend * blend * (3 - 2 * blend);
   const wave =
-    Math.sin(x * 0.14) * Math.cos(z * 0.14) * 0.34 +
-    Math.sin(x * 0.07 - z * 0.09) * 0.22;
-  return Math.max(-0.18, wave * smooth);
+    Math.sin(x * 0.13) * Math.cos(z * 0.13) * 0.28 +
+    Math.sin(x * 0.06 - z * 0.08) * 0.18;
+  return Math.max(-0.14, wave * smooth);
 }
 
 export const MYSTIC_FOREST_LAYOUT = Object.freeze({
@@ -55,63 +55,66 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
     repeat: 12,
   },
   atmosphere: {
-    skyTopColor: 0x0f2433,
-    skyMidColor: 0x1e4a47,
-    skyHorizonColor: 0x4b7d6a,
-    sunGlowColor: 0xffe4ad,
-    sunDirection: { x: 0.42, y: 0.56, z: 0.38 },
-    fogColor: 0x264844,
+    // Disinkronkan agar transisi horizon -> FogExp2 mulus tanpa blok gelap pekat
+    skyTopColor: 0x214a6b,
+    skyMidColor: 0x3b7682,
+    skyHorizonColor: 0x64998b,
+    sunGlowColor: 0xffe6ad,
+    sunDirection: { x: 0.28, y: 0.42, z: -0.86 },
+    fogColor: 0x64998b,
     fogDensity: {
-      LOW: 0.022,
-      MEDIUM: 0.017,
-      HIGH: 0.014,
+      LOW: 0.017,
+      MEDIUM: 0.014,
+      HIGH: 0.0115,
     },
-    hemiSkyColor: 0x8ad8c4,
-    hemiGroundColor: 0x1e3824,
-    hemiIntensity: 0.95,
-    sunColor: 0xffebc2,
-    sunIntensity: 2.25,
-    rimColor: 0x3ad6b5,
-    rimIntensity: 0.72,
+    hemiSkyColor: 0xa4e2d2,
+    hemiGroundColor: 0x243f29,
+    hemiIntensity: 1.05,
+    sunColor: 0xfff0cc,
+    sunIntensity: 2.35,
+    rimColor: 0x4ae0be,
+    rimIntensity: 0.78,
   },
   backdrop: {
     // Default false: utamakan shader gradasi langit + FogExp2 + lighting.
     usePanoramaGlb: false,
     file: 'env_panorama_01.glb',
     minTier: 'HIGH',
-    radius: 78,
+    radius: 132,
     offsetY: -2.0,
   },
   zones: {
-    spawnSafeRadius: 3.4,
-    altarCenter: { x: 0, z: 0 },
-    arenaPlayRadius: 24.0,
-    gateDistance: 13.5,
-    perimeterRadiusMin: 21.5,
-    perimeterRadiusMax: 27.5,
+    spawnSafeRadius: 2.8,
+    altarCenter: { x: 0, z: -4.4 },
+    arenaPlayRadius: 23.0,
+    gateDistance: 10.8,
+    midRockRadiusMin: 9.8,
+    midRockRadiusMax: 15.2,
+    perimeterRadiusMin: 16.5,
+    perimeterRadiusMax: 22.8,
   },
   tiers: {
     LOW: {
-      rockSlots: 6,
+      rockSlots: 8,
       archSlots: 2,
-      fern01Count: 28,
+      fern01Count: 36,
       fern02Count: 0,
       enablePanorama: false,
       castEnvShadows: false,
     },
     MEDIUM: {
-      rockSlots: 12,
+      rockSlots: 14,
       archSlots: 2,
-      fern01Count: 60,
+      fern01Count: 76,
       fern02Count: 0,
       enablePanorama: false,
       castEnvShadows: true,
     },
     HIGH: {
-      rockSlots: 18,
+      rockSlots: 20,
       archSlots: 4,
-      fern01Count: 96,
-      fern02Count: 42,
+      fern01Count: 120,
+      fern02Count: 52,
       enablePanorama: false,
       castEnvShadows: true,
     },
@@ -122,16 +125,17 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
       fallbackFiles: [],
       minTier: 'LOW',
       targetHeight: 1.05,
-      targetMaxDim: 5.8,
-      collision: false, // opsional: false agar spawn tengah tidak terjebak
-      colliderRadius: 2.2,
+      targetMaxDim: 4.8,
+      emissiveIntensityCap: 1.45,
+      collision: false, // opsional: false agar jalur spawn & altar tetap lega
+      colliderRadius: 1.8,
       castShadow: true,
       receiveShadow: true,
       slots: [
         {
           id: 'altar_center',
           x: 0,
-          z: 0,
+          z: -4.4,
           scale: 1.0,
           rotationY: 0,
           offsetY: -0.02,
@@ -154,8 +158,8 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
         {
           id: 'arch_north',
           x: 0,
-          z: -13.5,
-          scale: 1.0,
+          z: -10.8,
+          scale: 1.04,
           rotationY: 0,
           offsetY: -0.08,
           minTier: 'LOW',
@@ -163,7 +167,7 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
         {
           id: 'arch_south',
           x: 0,
-          z: 13.5,
+          z: 11.4,
           scale: 0.96,
           rotationY: Math.PI,
           offsetY: -0.08,
@@ -171,8 +175,8 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
         },
         {
           id: 'arch_east',
-          x: 14.5,
-          z: 0,
+          x: 11.8,
+          z: -1.8,
           scale: 0.92,
           rotationY: Math.PI * 0.5,
           offsetY: -0.08,
@@ -180,8 +184,8 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
         },
         {
           id: 'arch_west',
-          x: -14.5,
-          z: 0,
+          x: -11.8,
+          z: -1.8,
           scale: 0.92,
           rotationY: -Math.PI * 0.5,
           offsetY: -0.08,
@@ -193,15 +197,18 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
       file: 'rock_moss_01.glb',
       fallbackFiles: [],
       minTier: 'LOW',
-      targetMaxDim: 4.8,
+      targetMaxDim: 4.2,
       collision: true,
-      colliderScale: 0.42,
+      colliderScale: 0.40,
       castShadow: true,
       receiveShadow: true,
       slotOverrides: [
-        { id: 'rock_00', scale: 1.32, rotationY: 0.4, offsetY: -0.18 },
-        { id: 'rock_02', scale: 1.48, rotationY: 1.9, offsetY: -0.22 },
-        { id: 'rock_04', scale: 1.24, rotationY: 2.8, offsetY: -0.16 },
+        { id: 'rock_00', x: -6.8, z: -7.8, scale: 1.08, rotationY: 0.45, offsetY: -0.14 },
+        { id: 'rock_01', x: 6.9, z: -8.2, scale: 1.18, rotationY: 1.75, offsetY: -0.16 },
+        { id: 'rock_02', x: -8.6, z: -2.4, scale: 0.96, rotationY: 2.55, offsetY: -0.14 },
+        { id: 'rock_03', x: 8.8, z: -2.1, scale: 1.04, rotationY: 0.92, offsetY: -0.15 },
+        { id: 'rock_04', x: -6.2, z: -14.2, scale: 1.38, rotationY: 3.05, offsetY: -0.22 },
+        { id: 'rock_05', x: 6.4, z: -14.5, scale: 1.44, rotationY: 4.2, offsetY: -0.22 },
       ],
     },
     fern_01: {
@@ -210,10 +217,10 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
       minTier: 'LOW',
       instanced: true,
       targetHeight: 1.05,
-      scaleMin: 0.78,
-      scaleMax: 1.48,
-      ringInnerRadius: 7.4,
-      ringOuterRadius: 23.0,
+      scaleMin: 0.80,
+      scaleMax: 1.52,
+      ringInnerRadius: 4.2,
+      ringOuterRadius: 19.8,
       collision: false,
       castShadow: false,
       receiveShadow: false,
@@ -223,11 +230,11 @@ export const MYSTIC_FOREST_LAYOUT = Object.freeze({
       fallbackFiles: [],
       minTier: 'HIGH',
       instanced: true,
-      targetHeight: 1.22,
-      scaleMin: 0.85,
-      scaleMax: 1.55,
-      ringInnerRadius: 9.2,
-      ringOuterRadius: 24.5,
+      targetHeight: 1.24,
+      scaleMin: 0.86,
+      scaleMax: 1.58,
+      ringInnerRadius: 5.8,
+      ringOuterRadius: 20.8,
       collision: false,
       castShadow: false,
       receiveShadow: false,

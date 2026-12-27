@@ -241,6 +241,7 @@ fun StudioDashboardScreen(
           preset = state.selectedCharacter,
           celebrationTrigger = state.characterCelebrationTrigger,
           stageHeight = soldierHeight,
+          activeWeapon = state.arenaWeapon,
           onCharacterThumbnailReady = { readyPreset, bmp ->
             if (readyPreset == ArenaCharacterPreset.SOLDIER) {
               capturedSoldierThumb = bmp

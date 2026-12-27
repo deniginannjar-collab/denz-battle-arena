@@ -768,11 +768,13 @@ fun Arena3DWebView(
       controller.eval("window.DenzArena && window.DenzArena.setAudio(${state.audioVolume}, ${state.audioMuted})")
     }
   }
-  LaunchedEffect(pageLoaded, activePlayer.name, activePlayer.appearance) {
+  LaunchedEffect(pageLoaded, activePlayer.name, activePlayer.appearance, state.selectedCharacter) {
     if (pageLoaded) {
       val safeName = activePlayer.name.replace("'", "")
+      val modelFile = state.selectedCharacter.modelFileName.ifBlank { "soldier_sf.glb" }.replace("'", "")
+      val fallbackFile = state.selectedCharacter.fallbackModelFileName.ifBlank { "hero_male.glb" }.replace("'", "")
       controller.eval(
-        "window.DenzArena && window.DenzArena.setPlayerConfig('$safeName', '${activePlayer.appearance.gender.name}', '${activePlayer.appearance.accentHex}')"
+        "window.DenzArena && window.DenzArena.setPlayerConfig('$safeName', '${activePlayer.appearance.gender.name}', '${activePlayer.appearance.accentHex}', '$modelFile', '$fallbackFile')"
       )
     }
   }

@@ -28,9 +28,15 @@ const state = {
   loadRequestId: 0,
   isAvaturnRig: false,
   bounceTimer: 0,
+  activeWeaponType: 'none',
+  activeWeaponModelPath: null,
+  activeWeaponSource: 'NONE',
+  weaponSocketMode: 'NONE',
+  weaponLoadRequestId: 0,
 };
 
 const modelCache = new Map();
+const weaponBufferCache = new Map();
 const weaponThumbCache = new Map();
 let cachedAvaturnClapClip = null;
 let scene = null;
@@ -38,6 +44,13 @@ let camera = null;
 let renderer = null;
 let stageGroup = null;
 let activeModel = null;
+let activeWeaponSocket = null;
+let activeWeaponMesh = null;
+let activeRightHandBone = null;
+let activeRightArmBone = null;
+let activeRightForeArmBone = null;
+let activeRightArmBaseQuat = null;
+let activeRightForeArmBaseQuat = null;
 let activeMixer = null;
 let activeAction = null;
 const actionsMap = new Map();
@@ -164,7 +177,33 @@ function triggerCelebration(preferredClip = null, durationSec = 2.6) {
   return 'PROCEDURAL_HOP';
 }
 
+function clearActiveWeapon() {
+  if (activeWeaponMesh) {
+    if (activeWeaponMesh.parent) {
+      activeWeaponMesh.parent.remove(activeWeaponMesh);
+    }
+    disposeTempObject3D(activeWeaponMesh);
+    activeWeaponMesh = null;
+  }
+  state.activeWeaponSource = 'NONE';
+}
+
+function clearWeaponSocket() {
+  clearActiveWeapon();
+  if (activeWeaponSocket && activeWeaponSocket.parent) {
+    activeWeaponSocket.parent.remove(activeWeaponSocket);
+  }
+  activeWeaponSocket = null;
+  activeRightHandBone = null;
+  activeRightArmBone = null;
+  activeRightForeArmBone = null;
+  activeRightArmBaseQuat = null;
+  activeRightForeArmBaseQuat = null;
+  state.weaponSocketMode = 'NONE';
+}
+
 function clearCurrentModel() {
+  clearWeaponSocket();
   if (activeMixer) {
     activeMixer.stopAllAction();
     activeMixer = null;
@@ -173,19 +212,229 @@ function clearCurrentModel() {
   activeAction = null;
   if (activeModel && stageGroup) {
     stageGroup.remove(activeModel);
-    activeModel.traverse((child) => {
-      if (child.isMesh) {
-        if (child.geometry) child.geometry.dispose();
-        if (Array.isArray(child.material)) {
-          child.material.forEach((m) => m && m.dispose && m.dispose());
-        } else if (child.material && child.material.dispose) {
-          child.material.dispose();
-        }
-      }
-    });
+    disposeTempObject3D(activeModel);
   }
   activeModel = null;
   state.activeClipName = null;
+}
+
+function normalizePreviewWeaponType(raw) {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key || key === 'none' || key === 'unarmed' || key === 'kosong' || key === 'empty') return 'none';
+  if (key === 'rifle' || key === 'ar' || key === 'carbine' || key === 'smg') return 'rifle';
+  if (key === 'shotgun' || key === 'sg' || key === 'pump') return 'shotgun';
+  if (key === 'melee' || key === 'sword' || key === 'dagger' || key === 'knife' || key === 'blade') return 'melee';
+  if (key === 'pistol' || key === 'gun' || key === 'handgun' || key === 'sidearm') return 'pistol';
+  return 'pistol';
+}
+
+function findRightHandBoneForPreview(root) {
+  if (!root) return null;
+  const exactCandidates = [
+    'mixamorig:RightHand',
+    'RightHand',
+    'mixamorigRightHand',
+    'Hand_R',
+    'hand_r',
+    'Bip01_R_Hand',
+  ];
+  for (const name of exactCandidates) {
+    const hit = root.getObjectByName(name);
+    if (hit) return hit;
+  }
+  let regexHit = null;
+  const fingerRe = /thumb|index|middle|ring|pinky|little/i;
+  root.traverse((obj) => {
+    if (!regexHit && obj.isBone && /right.?hand|hand.?_?r$/i.test(obj.name) && !fingerRe.test(obj.name)) {
+      regexHit = obj;
+    }
+  });
+  return regexHit;
+}
+
+function findBoneByNames(root, names) {
+  if (!root) return null;
+  for (const n of names) {
+    const hit = root.getObjectByName(n);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function attachWeaponSocketToModel(model) {
+  clearWeaponSocket();
+  if (!model) return null;
+  const socket = new THREE.Group();
+  socket.name = 'StudioWeaponSocketRight';
+  const handBone = findRightHandBoneForPreview(model);
+  const invScale = model.scale.x > 0.0001 ? 1.0 / model.scale.x : 1.0;
+
+  if (handBone) {
+    socket.scale.setScalar(invScale);
+    handBone.add(socket);
+    activeRightHandBone = handBone;
+    activeRightArmBone = findBoneByNames(model, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']);
+    activeRightForeArmBone = findBoneByNames(model, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']);
+    activeRightArmBaseQuat = activeRightArmBone ? activeRightArmBone.quaternion.clone() : null;
+    activeRightForeArmBaseQuat = activeRightForeArmBone ? activeRightForeArmBone.quaternion.clone() : null;
+    state.weaponSocketMode = 'BONE_RIGHT_HAND';
+  } else {
+    socket.position.set(0.24, 1.18, 0.16);
+    stageGroup.add(socket);
+    state.weaponSocketMode = 'STATIC_OFFSET_FALLBACK';
+  }
+  activeWeaponSocket = socket;
+  return socket;
+}
+
+function buildProceduralWeaponMesh(weaponType) {
+  const group = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3b4852, metalness: 0.72, roughness: 0.34 });
+  const accent = new THREE.MeshStandardMaterial({ color: 0xd6a962, metalness: 0.55, roughness: 0.38 });
+  const grip = new THREE.MeshStandardMaterial({ color: 0x1e2428, metalness: 0.15, roughness: 0.8 });
+
+  if (weaponType === 'rifle') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.44), metal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.28, 10), metal);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.018, 0.32);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.18), grip);
+    stock.position.set(0, -0.01, -0.26);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.12, 0.055), accent);
+    mag.position.set(0, -0.085, 0.06);
+    group.add(body, barrel, stock, mag);
+  } else if (weaponType === 'shotgun') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.085, 0.38), metal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.34, 12), metal);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.02, 0.32);
+    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.055, 0.14), accent);
+    pump.position.set(0, -0.02, 0.18);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.085, 0.2), grip);
+    stock.position.set(0, -0.025, -0.24);
+    group.add(body, barrel, pump, stock);
+  } else if (weaponType === 'melee') {
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.16, 10), grip);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.03), accent);
+    guard.position.set(0, 0.08, 0);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.42, 0.012), new THREE.MeshStandardMaterial({ color: 0xcbe3ee, metalness: 0.85, roughness: 0.2 }));
+    blade.position.set(0, 0.3, 0);
+    group.add(handle, guard, blade);
+  } else {
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.052, 0.22), metal);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.12, 0.048), grip);
+    handle.position.set(0, -0.068, -0.065);
+    handle.rotation.x = 0.22;
+    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.03), accent);
+    muzzle.position.set(0, 0.008, 0.12);
+    group.add(slide, handle, muzzle);
+  }
+  return group;
+}
+
+function normalizeAndPlaceWeapon(wrapper, modelScene, weaponType) {
+  modelScene.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(modelScene);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const targetLen =
+    weaponType === 'rifle' ? 0.72 :
+    weaponType === 'shotgun' ? 0.68 :
+    weaponType === 'melee' ? 0.50 : 0.24;
+  const maxDim = Math.max(0.01, rawSize.x, rawSize.y, rawSize.z);
+  const scaleFactor = targetLen / maxDim;
+  modelScene.scale.setScalar(scaleFactor);
+  modelScene.position.set(-rawCenter.x * scaleFactor, -rawCenter.y * scaleFactor, -rawCenter.z * scaleFactor);
+
+  // Arah laras depan menghadap keluar dari tangan kanan
+  if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
+    wrapper.rotation.y = Math.PI / 2;
+  }
+  if (state.weaponSocketMode === 'BONE_RIGHT_HAND') {
+    wrapper.position.set(0.02, 0.04, 0.04);
+    wrapper.rotation.x = weaponType === 'melee' ? 0.1 : 0.05;
+  } else {
+    wrapper.position.set(0, 0, 0.08);
+  }
+  wrapper.add(modelScene);
+}
+
+async function fetchWeaponAssetBuffer(modelPath) {
+  if (!modelPath) return null;
+  const cleanRel = String(modelPath).replace(/^\/+/, '');
+  const url = cleanRel.startsWith('https://') ? cleanRel : `${ASSETS_BASE_URL}${cleanRel}`;
+  if (weaponBufferCache.has(url)) return weaponBufferCache.get(url);
+  try {
+    const resp = await fetch(url, { cache: 'force-cache' });
+    if (!resp || !resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    if (!buf || buf.byteLength < 64) return null;
+    weaponBufferCache.set(url, buf);
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+async function setWeapon(rawWeaponType, modelPath = null) {
+  const weaponType = normalizePreviewWeaponType(rawWeaponType);
+  const reqId = ++state.weaponLoadRequestId;
+  state.activeWeaponType = weaponType;
+  state.activeWeaponModelPath = modelPath || null;
+
+  clearActiveWeapon();
+  if (weaponType === 'none' || !activeWeaponSocket) {
+    notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'NONE', socketMode: state.weaponSocketMode });
+    return;
+  }
+
+  let glbBuf = modelPath ? await fetchWeaponAssetBuffer(modelPath) : null;
+  if (reqId !== state.weaponLoadRequestId || !activeWeaponSocket) return;
+
+  if (glbBuf) {
+    try {
+      const gltf = await parseGlb(glbBuf);
+      if (reqId !== state.weaponLoadRequestId || !activeWeaponSocket) {
+        disposeTempObject3D(gltf.scene);
+        return;
+      }
+      clearActiveWeapon();
+      const modelScene = gltf.scene;
+      modelScene.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+          if (child.material && child.material.envMapIntensity !== undefined) {
+            child.material.envMapIntensity = 1.1;
+          }
+        }
+      });
+      const wrapper = new THREE.Group();
+      wrapper.name = `PreviewWeapon_${weaponType}`;
+      normalizeAndPlaceWeapon(wrapper, modelScene, weaponType);
+      activeWeaponSocket.add(wrapper);
+      activeWeaponMesh = wrapper;
+      state.activeWeaponSource = 'GLB';
+      notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'GLB', socketMode: state.weaponSocketMode });
+      return;
+    } catch {
+      // Lanjut ke fallback prosedural aman
+    }
+  }
+
+  if (reqId !== state.weaponLoadRequestId || !activeWeaponSocket) return;
+  const fallbackMesh = buildProceduralWeaponMesh(weaponType);
+  fallbackMesh.name = `PreviewWeaponFallback_${weaponType}`;
+  if (state.weaponSocketMode === 'BONE_RIGHT_HAND') {
+    fallbackMesh.position.set(0.02, 0.04, 0.04);
+  }
+  activeWeaponSocket.add(fallbackMesh);
+  activeWeaponMesh = fallbackMesh;
+  state.activeWeaponSource = 'PROCEDURAL_FALLBACK';
+  notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'PROCEDURAL_FALLBACK', socketMode: state.weaponSocketMode });
 }
 
 function detectAvaturnRig(root) {
@@ -512,6 +761,7 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
     stageGroup.add(model);
     activeModel = model;
     state.isAvaturnRig = detectAvaturnRig(model);
+    attachWeaponSocketToModel(model);
 
     activeMixer = new THREE.AnimationMixer(model);
     activeMixer.addEventListener('finished', () => {
@@ -541,11 +791,17 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
       model: resolvedFile,
       animations: Array.from(actionsMap.keys()),
       isAvaturnRig: state.isAvaturnRig,
+      weaponSocketMode: state.weaponSocketMode,
     });
 
-    // Capture the exact idle portrait thumbnail before firing celebration
+    // Capture the exact idle portrait thumbnail before firing celebration/equip
     returnToIdle();
     capturePortraitThumbnail(resolvedFile);
+
+    // Re-equip active weapon automatically onto the newly mounted character
+    if (state.activeWeaponType && state.activeWeaponType !== 'none') {
+      setWeapon(state.activeWeaponType, state.activeWeaponModelPath);
+    }
 
     if (celebrateNow) {
       triggerCelebration(preferredClip, 2.8);
@@ -625,6 +881,7 @@ try {
 
   window.DenzStudioPreview = {
     loadCharacter,
+    setWeapon,
     triggerCelebration,
     renderWeaponThumbnails,
     resize,
@@ -634,6 +891,10 @@ try {
         model: state.modelFile,
         activeClip: state.activeClipName,
         celebrating: state.celebrating,
+        weaponType: state.activeWeaponType,
+        weaponSource: state.activeWeaponSource,
+        weaponSocketMode: state.weaponSocketMode,
+        hasWeapon: !!activeWeaponMesh,
       };
     },
   };
@@ -646,6 +907,17 @@ try {
 
     if (activeMixer) {
       activeMixer.update(dt);
+    }
+    // Pose grip halus pada lengan kanan saat memegang senjata di luar selebrasi
+    if (!state.celebrating && state.activeWeaponType !== 'none' && activeRightArmBone && activeRightArmBaseQuat) {
+      const gripPitch = state.activeWeaponType === 'melee' ? -0.35 : -0.58;
+      const gripDelta = new THREE.Quaternion().setFromEuler(new THREE.Euler(gripPitch, -0.12, 0.08));
+      const targetArm = activeRightArmBaseQuat.clone().multiply(gripDelta);
+      activeRightArmBone.quaternion.slerp(targetArm, Math.min(1, dt * 8));
+      if (activeRightForeArmBone && activeRightForeArmBaseQuat) {
+        const elbowDelta = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.32, 0.14, 0));
+        activeRightForeArmBone.quaternion.slerp(activeRightForeArmBaseQuat.clone().multiply(elbowDelta), Math.min(1, dt * 8));
+      }
     }
     if (state.celebrating) {
       state.celebrationTimer = Math.max(0, state.celebrationTimer - dt);

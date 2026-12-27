@@ -277,6 +277,7 @@ const state = {
   activeAnimName: null,
   activeAnimIndex: -1,
   proceduralMotionActive: false,
+  activePoseMode: 'INIT',
   rightHandBoneName: null,
   rightHandBoneFormat: null,
   socketMode: null,
@@ -506,6 +507,7 @@ let weaponBaseRot = new THREE.Euler(Math.PI + 0.25, 0.0, 0.0);
 let gltfCrystalGroup = null;
 let monsterController = null;
 let mysticForestEnv = null;
+let heroBindFootOffsetY = 0;
 let grenadeSystem = null;
 let monsterMesh = null;
 let novaRing = null;
@@ -523,6 +525,9 @@ function normalizeWeaponType(rawType) {
   }
   if (key === 'shotgun' || key === 'sg' || key === 'pump') {
     return 'shotgun';
+  }
+  if (key === 'melee' || key === 'sword' || key === 'dagger' || key === 'knife' || key === 'blade') {
+    return 'melee';
   }
   if (key === 'pistol' || key === 'gun' || key === 'handgun' || key === 'sidearm') {
     return 'pistol';
@@ -737,6 +742,35 @@ function createShotgunMesh(mats) {
   return g;
 }
 
+function createMeleeMesh(mats) {
+  const g = new THREE.Group();
+  g.name = 'Weapon_Melee_Fallback';
+
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.14, 10), mats.polymer);
+  grip.position.set(0, 0.0, 0.0);
+  g.add(grip);
+
+  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), mats.gunmetal);
+  pommel.position.set(0, -0.075, 0.0);
+  g.add(pommel);
+
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.016, 0.028), mats.darkSteel);
+  guard.position.set(0, 0.072, 0.0);
+  g.add(guard);
+
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.42, 0.008), mats.gunmetal);
+  blade.position.set(0, 0.29, 0.0);
+  g.add(blade);
+
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.40, 0.010), mats.sightGlow);
+  edge.position.set(0.015, 0.285, 0.0);
+  g.add(edge);
+
+  g.rotation.x = Math.PI * 0.42;
+  finalizeWeaponShadows(g);
+  return g;
+}
+
 function buildFirearmRack(socketGroup) {
   weaponMeshes.clear();
   weaponMuzzleFlashes.length = 0;
@@ -748,14 +782,17 @@ function buildFirearmRack(socketGroup) {
   const pistol = createPistolMesh(mats);
   const rifle = createRifleMesh(mats);
   const shotgun = createShotgunMesh(mats);
+  const melee = createMeleeMesh(mats);
 
   weaponMeshes.set('pistol', pistol);
   weaponMeshes.set('rifle', rifle);
   weaponMeshes.set('shotgun', shotgun);
+  weaponMeshes.set('melee', melee);
 
   weaponPivot.add(pistol);
   weaponPivot.add(rifle);
   weaponPivot.add(shotgun);
+  weaponPivot.add(melee);
   socketGroup.add(weaponPivot);
 }
 
@@ -1624,6 +1661,32 @@ function triggerGrenadeSequence() {
   return grenadeKey || 'PROCEDURAL_GRENADE';
 }
 
+function resetHeroPoseState({ resetBones = false } = {}) {
+  if (heroMotionGroup) {
+    heroMotionGroup.position.set(0, 0, 0);
+    heroMotionGroup.rotation.set(0, 0, 0);
+    heroMotionGroup.scale.set(1, 1, 1);
+  }
+  if (heroRoot) {
+    heroRoot.position.y = heroBindFootOffsetY;
+    heroRoot.rotation.set(0, 0, 0);
+  }
+  if (resetBones && heroBindRig && Array.isArray(heroBindRig.orderedBones) && heroBindRig.bindLocalQuatByName) {
+    for (const bone of heroBindRig.orderedBones) {
+      const bindQ = heroBindRig.bindLocalQuatByName.get(bone.name);
+      if (bindQ) {
+        bone.quaternion.copy(bindQ);
+      }
+    }
+    if (heroBindRig.hipBoneName && heroBindRig.hipBindLocalPos) {
+      const hip = heroRoot ? heroRoot.getObjectByName(heroBindRig.hipBoneName) : null;
+      if (hip) {
+        hip.position.copy(heroBindRig.hipBindLocalPos);
+      }
+    }
+  }
+}
+
 function setPlayerPosture(nextPosture) {
   const norm = String(nextPosture || 'STAND').toUpperCase();
   const resolved = norm === 'PRONE' ? 'PRONE' : (norm === 'CROUCH' ? 'CROUCH' : 'STAND');
@@ -1632,6 +1695,7 @@ function setPlayerPosture(nextPosture) {
   }
   if (state.player.posture !== resolved) {
     state.player.posture = resolved;
+    resetHeroPoseState({ resetBones: true });
     notifyHost('POSTURE_CHANGED', { posture: resolved, stance: resolved });
   }
   return state.player.posture;
@@ -1690,6 +1754,7 @@ function triggerAriseSequence(durationOverride = null) {
   state.player.isDead = false;
   state.player.posture = 'STAND';
   state.player.hitReactTimer = 0;
+  resetHeroPoseState({ resetBones: true });
   notifyHost('POSTURE_CHANGED', { posture: 'STAND' });
   const ariseKey = findAnimKeyByKeywords(['arise', 'stand_up', 'spawn']);
   if (ariseKey) {
@@ -1854,6 +1919,12 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
   }
 
   const smoothFade = Math.max(0.08, Math.min(0.25, Number(fadeSec) || 0.2));
+  const prevClipName = String(state.activeAnimName || '').toLowerCase();
+  const enteringNewClip = activeHeroAction && activeHeroAction !== nextAction;
+  const exitingFloorPose = /prone|crawl|death|dead|kneel/.test(prevClipName) && !/prone|crawl|death|dead|kneel/.test(String(clipKey).toLowerCase());
+  if (enteringNewClip) {
+    resetHeroPoseState({ resetBones: exitingFloorPose });
+  }
   nextAction.reset();
   nextAction.enabled = true;
   nextAction.paused = false;
@@ -1986,9 +2057,39 @@ async function fetchFirstAvailableHeroGlb() {
   return null;
 }
 
+let activeHeroModelFile = '';
+let pendingHeroModelFile = '';
+let heroSwapRequestId = 0;
+
+function extractModelFileName(url) {
+  const clean = String(url || '').split('?')[0].split('#')[0];
+  const idx = clean.lastIndexOf('/');
+  return (idx >= 0 ? clean.slice(idx + 1) : clean).toLowerCase();
+}
+
+function sanitizeHeroGlbFileName(rawName) {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return '';
+  const base = trimmed.split('/').pop().split('\\').pop().trim();
+  if (!/^[\w.-]+\.glb$/i.test(base)) return '';
+  return base;
+}
+
 function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 'soldier_sf', modelRole = 'PRIMARY_SOLDIER_SF') {
-  if (heroMotionGroup && playerGroup) {
-    playerGroup.remove(heroMotionGroup);
+  weaponLoadToken++;
+  clearActiveGlbWeapon();
+  if (heroMixer) {
+    try { heroMixer.stopAllAction(); } catch (e) {}
+    try { heroMixer.uncacheRoot(heroRoot); } catch (e) {}
+    heroMixer = null;
+  }
+  weaponMeshes.clear();
+  weaponMuzzleFlashes.length = 0;
+  weaponPivot = null;
+  weaponSocketRight = null;
+  if (heroMotionGroup) {
+    disposeObject3D(heroMotionGroup);
+    heroMotionGroup = null;
   }
   heroMotionGroup = new THREE.Group();
   heroMotionGroup.name = 'HeroMotionGroup';
@@ -1996,6 +2097,10 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
 
   heroRoot = gltf.scene;
   heroRoot.name = modelLabel === 'soldier_sf' ? 'SoldierSFAvatarRoot' : 'HeroMaleAvaturnRoot';
+  activeHeroModelFile = extractModelFileName(sourceUrl) || `${modelLabel}.glb`.toLowerCase();
+  if (pendingHeroModelFile && activeHeroModelFile === pendingHeroModelFile.toLowerCase()) {
+    pendingHeroModelFile = '';
+  }
 
   let totalTriangles = 0;
   const meshSummaries = [];
@@ -2055,8 +2160,12 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   const scaledSize = new THREE.Vector3();
   scaledBox.getSize(scaledSize);
   heroRoot.position.y -= scaledBox.min.y;
+  heroBindFootOffsetY = heroRoot.position.y;
+  heroRoot.rotation.set(0, 0, 0);
   heroRoot.updateMatrixWorld(true);
 
+  heroMotionGroup.position.set(0, 0, 0);
+  heroMotionGroup.rotation.set(0, 0, 0);
   heroMotionGroup.add(heroRoot);
 
   const bones = collectHeroBones(heroRoot);
@@ -2162,7 +2271,7 @@ try {
 
   const initW = Math.max(16, rootEl.clientWidth || window.innerWidth || 640);
   const initH = Math.max(16, rootEl.clientHeight || window.innerHeight || 360);
-  camera = new THREE.PerspectiveCamera(56, initW / initH, 0.15, 160);
+  camera = new THREE.PerspectiveCamera(56, initW / initH, 0.15, 260);
 
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -2480,10 +2589,15 @@ try {
   }
 
   function parseHeroCandidate(candidate, startTs) {
+    const swapToken = typeof candidate.swapToken === 'number' ? candidate.swapToken : heroSwapRequestId;
     loader.parse(
       candidate.buffer,
       '',
       (gltf) => {
+        if (swapToken !== heroSwapRequestId) {
+          if (gltf && gltf.scene) disposeObject3D(gltf.scene);
+          return;
+        }
         mountLoadedHeroGlb(
           gltf,
           candidate.url,
@@ -2501,11 +2615,13 @@ try {
         }
       },
       async (err) => {
+        if (swapToken !== heroSwapRequestId) return;
         console.warn(`[DenzThreePOC] Gagal parse ${candidate.modelLabel}.glb:`, err);
-        if (candidate.role === 'PRIMARY_SOLDIER_SF') {
+        if (candidate.role === 'PRIMARY_SOLDIER_SF' || candidate.role === 'USER_SELECTED_HERO') {
           const fallback = await fetchFirstAvailableBuffer(HERO_FALLBACK_CANDIDATES, 'hero_male_fallback');
+          if (swapToken !== heroSwapRequestId) return;
           if (fallback) {
-            parseHeroCandidate({ ...fallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE' }, startTs);
+            parseHeroCandidate({ ...fallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE', swapToken }, startTs);
             return;
           }
         }
@@ -2550,9 +2666,12 @@ try {
         const scaledBox = new THREE.Box3().setFromObject(model);
         model.position.y -= scaledBox.min.y;
 
+        const specY = mysticForestEnv ? mysticForestEnv.getGroundY(-5.0, -4.6) : 0;
         spectatorGroup.add(model);
-        spectatorGroup.position.set(-5.0, 0, -4.6);
-        spectatorGroup.lookAt(0, 0, 0);
+        spectatorGroup.position.set(-5.0, specY, -4.6);
+        spectatorGroup.lookAt(0, specY, 0);
+        spectatorGroup.rotation.x = 0;
+        spectatorGroup.rotation.z = 0;
         scene.add(spectatorGroup);
 
         spectatorMixer = new THREE.AnimationMixer(model);
@@ -2729,7 +2848,20 @@ try {
       return monsterController ? monsterController.getStatus() : { ...state.monster };
     },
     getMysticForestStatus() {
-      return mysticForestEnv ? mysticForestEnv.getStatus() : null;
+      if (mysticForestEnv) {
+        return {
+          ...mysticForestEnv.getStatus(),
+          activePoseMode: state.activePoseMode,
+        };
+      }
+      return {
+        status: 'FALLBACK',
+        fernInstances: { fern_01: 0, fern_02: 0 },
+        groundTexLoaded: false,
+        skyDomeActive: false,
+        activePoseMode: state.activePoseMode,
+        fallbackUsed: true,
+      };
     },
     registerWeaponAnimationOverride(weaponType, overrides) {
       const key = normalizeWeaponType(weaponType);
@@ -2849,7 +2981,54 @@ try {
       applyQuality(q);
     },
     setAudio() {},
-    setPlayerConfig() {},
+    setPlayerConfig(name, gender, accentHex, modelFileName, fallbackModelFileName) {
+      if (name != null) state.playerName = String(name);
+      if (gender != null) state.playerGender = String(gender);
+      if (accentHex != null) state.playerAccentHex = String(accentHex);
+
+      const primaryFile = sanitizeHeroGlbFileName(modelFileName);
+      if (!primaryFile) return;
+
+      const targetLower = primaryFile.toLowerCase();
+      if (targetLower === activeHeroModelFile || targetLower === pendingHeroModelFile) {
+        return;
+      }
+
+      const fallbackFile = sanitizeHeroGlbFileName(fallbackModelFileName);
+      const candidates = [];
+      const seen = new Set();
+      for (const f of [primaryFile, fallbackFile, 'soldier_sf.glb', 'hero_male.glb']) {
+        if (!f) continue;
+        const k = f.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        candidates.push(`${MODELS_BASE_URL}${f}`);
+      }
+
+      const mySwapToken = ++heroSwapRequestId;
+      pendingHeroModelFile = targetLower;
+      const startTs = performance.now();
+
+      fetchFirstAvailableBuffer(candidates, `hero_swap_${primaryFile}`).then((found) => {
+        if (mySwapToken !== heroSwapRequestId) return;
+        if (!found) {
+          pendingHeroModelFile = '';
+          console.warn(`[DenzThreePOC] Gagal memuat model karakter: ${primaryFile}`);
+          return;
+        }
+        const resolvedFile = extractModelFileName(found.url) || targetLower;
+        if (resolvedFile === activeHeroModelFile) {
+          pendingHeroModelFile = '';
+          return;
+        }
+        const resolvedLabel = resolvedFile.replace(/\.glb$/i, '');
+        const resolvedRole = resolvedFile === targetLower ? 'USER_SELECTED_HERO' : 'FALLBACK_HERO_MALE';
+        parseHeroCandidate(
+          { ...found, modelLabel: resolvedLabel, role: resolvedRole, swapToken: mySwapToken },
+          startTs
+        );
+      });
+    },
     setRemotePlayers() {},
     triggerJump() {
       if (state.player.isDead) return;
@@ -2864,7 +3043,7 @@ try {
     },
     triggerAttack() {
       if (state.player.isDead || state.player.reloadTimer > 0) return;
-      const isArmed = state.weaponVisible && state.weaponType !== 'none';
+      const isArmed = state.weaponVisible && state.weaponType !== 'none' && state.weaponType !== 'melee';
       if (isArmed) {
         const ammoSlot = state.ammo[state.weaponType] || state.ammo.rifle;
         if (ammoSlot && ammoSlot.current <= 0) {
@@ -3054,6 +3233,8 @@ try {
       state.monster.aiState = monsterController.state.aiState;
       if (mysticForestEnv && monsterController.root) {
         monsterController.root.position.y = mysticForestEnv.getGroundY(state.monster.x, state.monster.z);
+        monsterController.root.rotation.x = 0;
+        monsterController.root.rotation.z = 0;
       }
     }
 
@@ -3085,8 +3266,13 @@ try {
       p.y = groundFloorY;
     }
 
+    // Pisahkan wrapper yaw arah hadap (hanya Y) dari pose/bone root animasi GLB
     playerGroup.position.set(p.x, p.y, p.z);
-    playerGroup.rotation.y = p.yaw;
+    playerGroup.rotation.set(0, p.yaw, 0);
+    if (heroRoot) {
+      heroRoot.position.y = heroBindFootOffsetY;
+      heroRoot.rotation.set(0, 0, 0);
+    }
 
     if (heroMixer) {
       const isRifleGroup = state.weaponVisible && (state.weaponType === 'rifle' || state.weaponType === 'shotgun');
@@ -3150,10 +3336,12 @@ try {
     }
 
     if (heroMotionGroup && state.proceduralMotionActive) {
+      state.activePoseMode = 'PROCEDURAL';
       const tSec = now * 0.001;
-      let targetPosY = p.posture === 'PRONE' ? -1.05 : (p.posture === 'CROUCH' ? -0.38 : 0);
+      let targetPosY = p.posture === 'PRONE' ? -0.34 : (p.posture === 'CROUCH' ? -0.22 : 0);
       let targetPosZ = 0;
-      let targetRotX = p.posture === 'PRONE' ? 1.25 : 0;
+      // Jangan pernah memutar badan hingga terbalik; jaga rotasi X lembut untuk mesh statis
+      let targetRotX = p.posture === 'PRONE' ? 0.24 : 0;
       let targetRotY = 0;
       let targetRotZ = 0;
       let targetScaleY = 1;
@@ -3236,23 +3424,33 @@ try {
         weaponSocketRight.rotation.z += (weaponBaseRot.z + weaponSwingZ - weaponSocketRight.rotation.z) * blend;
       }
     } else if (heroMotionGroup) {
-      // Safe pivot fallback ONLY when the external stance clip failed/has not loaded;
-      // when external .glb stance clips ARE active, keep pivot at Y=0 so mesh hips don't double-sink.
+      // Pada rig GLB, JANGAN pernah menumpuk rotasi X/Z manual di atas animasi bone root/hips.
       let hasStanceClip = true;
-      if (!p.isDead && p.posture === 'PRONE') {
+      if (p.isDead) {
+        state.activePoseMode = 'DEAD_CLIP';
+      } else if (p.posture === 'PRONE') {
         hasStanceClip = mag > 0.04
           ? heroActions.has('crawl_forward')
           : heroActions.has('prone_idle');
-      } else if (!p.isDead && p.posture === 'CROUCH') {
+        state.activePoseMode = hasStanceClip ? 'GLB_CLIP_PRONE' : 'FALLBACK_LOWERED_PRONE';
+      } else if (p.posture === 'CROUCH') {
         hasStanceClip = mag > 0.04
           ? (heroActions.has('rifle_aim_walk') || heroActions.has('rifle_kneel_aim'))
           : heroActions.has('rifle_kneel_aim');
+        state.activePoseMode = hasStanceClip ? 'GLB_CLIP_CROUCH' : 'FALLBACK_LOWERED_CROUCH';
+      } else {
+        state.activePoseMode = 'GLB_CLIP_STAND';
       }
-      const fallbackY = !hasStanceClip ? (p.posture === 'PRONE' ? -0.92 : -0.34) : 0;
-      const fallbackRotX = !hasStanceClip ? (p.posture === 'PRONE' ? 1.15 : 0.10) : 0;
+      const fallbackY = (!p.isDead && !hasStanceClip) ? (p.posture === 'PRONE' ? -0.34 : -0.22) : 0;
       const pivotLerp = Math.min(1, dt * 12);
+      heroMotionGroup.position.x = 0;
+      heroMotionGroup.position.z = 0;
       heroMotionGroup.position.y += (fallbackY - heroMotionGroup.position.y) * pivotLerp;
-      heroMotionGroup.rotation.x += (fallbackRotX - heroMotionGroup.rotation.x) * pivotLerp;
+      heroMotionGroup.rotation.set(0, 0, 0);
+    }
+    if (mysticForestEnv) {
+      mysticForestEnv.setActivePoseMode(state.activePoseMode);
+      mysticForestEnv.update(camera);
     }
 
     // Axis-agnostic upper-body forward aim pose overlay after heroMixer.update(dt)

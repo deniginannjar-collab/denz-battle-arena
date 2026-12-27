@@ -114,6 +114,7 @@ fun StudioCharacterPreviewStage(
   celebrationTrigger: Int,
   stageHeight: Dp,
   modifier: Modifier = Modifier,
+  activeWeapon: ArenaWeaponType = ArenaWeaponType.PISTOL,
   onCharacterThumbnailReady: (ArenaCharacterPreset, androidx.compose.ui.graphics.ImageBitmap) -> Unit = { _, _ -> },
 ) {
   val accentColor = characterAccentColor(preset)
@@ -130,6 +131,7 @@ fun StudioCharacterPreviewStage(
   var webPageLoaded by remember { mutableStateOf(false) }
   var web3DReadyModel by remember { mutableStateOf<String?>(null) }
   var web3DFailed by remember { mutableStateOf(false) }
+  var didShowInitialLegacy by remember { mutableStateOf(false) }
 
   val is3DActiveForPreset = !web3DFailed && web3DReadyModel != null
   val imageFallbackAlpha by animateFloatAsState(
@@ -168,13 +170,35 @@ fun StudioCharacterPreviewStage(
   }
 
   // Forward selected character + celebration trigger to transparent Three.js studio preview
+  // Urutan: tampilkan karakter lama (legacy SOLDIER) sebagai frame awal instan, lalu transisikan ke karakter terpilih.
+  val context = androidx.compose.ui.platform.LocalContext.current
   LaunchedEffect(webPageLoaded, preset, celebrationTrigger) {
     if (!webPageLoaded || webViewRef == null || web3DFailed) return@LaunchedEffect
+    val legacyModel = ArenaCharacterPreset.SOLDIER.modelFileName
+    val legacyFallback = ArenaCharacterPreset.SOLDIER.fallbackModelFileName
+    val targetModel = preset.modelFileName.ifBlank { legacyModel }
+    val targetFallback = preset.fallbackModelFileName.ifBlank { legacyFallback }
     val celebrateNow = celebrationTrigger > 0
+
+    if (!didShowInitialLegacy) {
+      didShowInitialLegacy = true
+      if (preset != ArenaCharacterPreset.SOLDIER) {
+        val legacyJs = buildString {
+          append("window.DenzStudioPreview && window.DenzStudioPreview.loadCharacter(")
+          append(JSONObject.quote(legacyModel)).append(", ")
+          append(JSONObject.quote(legacyFallback)).append(", ")
+          append(JSONObject.quote(ArenaCharacterPreset.SOLDIER.celebrationClipName)).append(", ")
+          append(JSONObject.quote(ArenaCharacterPreset.SOLDIER.accentHex)).append(", false)")
+        }
+        webViewRef?.evaluateJavascript(legacyJs, null)
+        delay(180L)
+      }
+    }
+
     val js = buildString {
       append("window.DenzStudioPreview && window.DenzStudioPreview.loadCharacter(")
-      append(JSONObject.quote(preset.modelFileName)).append(", ")
-      append(JSONObject.quote(preset.fallbackModelFileName)).append(", ")
+      append(JSONObject.quote(targetModel)).append(", ")
+      append(JSONObject.quote(targetFallback)).append(", ")
       append(JSONObject.quote(preset.celebrationClipName)).append(", ")
       append(JSONObject.quote(preset.accentHex)).append(", ")
       append(celebrateNow)
@@ -183,8 +207,20 @@ fun StudioCharacterPreviewStage(
     webViewRef?.evaluateJavascript(js, null)
   }
 
+  // Auto-equip active weapon into the 3D preview right-hand socket whenever weapon or model changes
+  LaunchedEffect(webPageLoaded, activeWeapon, web3DReadyModel) {
+    if (!webPageLoaded || webViewRef == null || web3DFailed || web3DReadyModel == null) return@LaunchedEffect
+    val assetPath = resolveWeaponModelAssetPath(context, activeWeapon)
+    val js = buildString {
+      append("window.DenzStudioPreview && window.DenzStudioPreview.setWeapon && window.DenzStudioPreview.setWeapon(")
+      append(JSONObject.quote(activeWeapon.wireId)).append(", ")
+      append(if (assetPath != null) JSONObject.quote(assetPath) else "null")
+      append(")")
+    }
+    webViewRef?.evaluateJavascript(js, null)
+  }
+
   // Trigger one-shot offline 2D thumbnail rendering for populated weapon folders (cached, zero per-frame load)
-  val context = androidx.compose.ui.platform.LocalContext.current
   LaunchedEffect(webPageLoaded) {
     if (!webPageLoaded || webViewRef == null || web3DFailed) return@LaunchedEffect
     val pendingPayload = JSONArray()
