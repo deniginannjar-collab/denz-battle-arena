@@ -14,10 +14,10 @@
   },
   {
     "id": "rifle_01",
-    "name": "Assault Rifle",
+    "name": "Rifle HK416",
     "type": "rifle",
-    "modelPath": "models/weapons/rifle/weapon_rifle.glb",
-    "enabled": false,
+    "modelPath": "models/weapons/rifle/rifle_hk416.glb",
+    "enabled": true,
     "nodes": {
       "slide": "bolt",
       "trigger": "trigger",
