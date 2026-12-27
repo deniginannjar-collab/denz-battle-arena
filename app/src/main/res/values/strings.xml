@@ -1,5 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DENZ REALM</string>
+    <string name="app_name">Denz Arena</string>
     <string name="studio_subtitle">INTERACTIVE LIVE STREAMING STUDIO</string>
     <string name="arena_title">DENZ BATTLE ARENA</string>
     <string name="arena_subtitle">REALISTIC MULTIPLAYER ADVENTURE</string>
