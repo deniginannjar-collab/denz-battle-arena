@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -64,6 +65,7 @@ import com.example.domain.model.WorkspaceMode
 import com.example.ui.StudioViewModel
 import com.example.ui.components.DenzBrandHeader
 import com.example.ui.components.DenzStudioSidebar
+import com.example.ui.components.StudioForestBackgroundSlot
 import com.example.ui.components.icon
 import com.example.ui.player.PlayerPortalScreen
 import com.example.ui.studio.BattleArenaScreen
@@ -161,21 +163,36 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
     )
   }
 
+  val showDashboardForestBg =
+    !isArenaActive &&
+      state.workspaceMode == WorkspaceMode.HOST_STUDIO &&
+      state.currentMenu == StudioMenu.DASHBOARD
+
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     containerColor = DenzDeepSpace,
-    contentWindowInsets = if (isArenaActive) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-  ) { innerPadding ->
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+  ) { _ ->
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .padding(innerPadding)
-          .background(
-            Brush.verticalGradient(
-              listOf(DenzDeepSpace, DenzNavyDark, DenzDeepSpace)
-            )
-          )
+          .let { base ->
+            if (showDashboardForestBg) base
+            else {
+              base.background(
+                Brush.verticalGradient(
+                  listOf(DenzDeepSpace, DenzNavyDark, DenzDeepSpace)
+                )
+              )
+            }
+          }
     ) {
+      if (showDashboardForestBg) {
+        StudioForestBackgroundSlot(
+          modifier = Modifier.fillMaxSize().testTag("studio_forest_bg_slot"),
+        )
+      }
+
       if (isArenaActive) {
         if (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL) {
           PlayerPortalScreen(
@@ -193,7 +210,7 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
           )
         }
       } else {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
           DenzBrandHeader(
             state = state,
             onSwitchWorkspace = { mode -> viewModel.setWorkspaceMode(mode) },
@@ -275,6 +292,7 @@ private fun StudioContentRouter(
         state = state,
         viewModel = viewModel,
         onOpenArena = { viewModel.selectMenu(StudioMenu.BATTLE_ARENA) },
+        showBackground = false,
         modifier = modifier,
       )
     StudioMenu.BATTLE_ARENA ->
@@ -312,8 +330,8 @@ private fun CompactStudioBottomMenuStrip(
   )
 
   Surface(
-    color = DenzNavyDark.copy(alpha = 0.97f),
-    border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.55f)),
+    color = Color(0xEB07110E),
+    border = BorderStroke(0.5.dp, DenzGlassBorder.copy(alpha = 0.4f)),
     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
   ) {
     Row(
@@ -325,12 +343,12 @@ private fun CompactStudioBottomMenuStrip(
         Box(
           modifier =
             Modifier.weight(1f)
-              .height(58.dp)
+              .height(60.dp)
               .testTag("compact_menu_${menu.name.lowercase()}")
               .background(
                 if (selected) {
                   Brush.verticalGradient(
-                    listOf(DenzEmerald.copy(alpha = 0.22f), Color.Transparent)
+                    listOf(Color(0x402DE39D), Color(0x142DE39D), Color.Transparent)
                   )
                 } else {
                   Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -343,9 +361,9 @@ private fun CompactStudioBottomMenuStrip(
             Box(
               modifier =
                 Modifier.fillMaxWidth()
-                  .height(2.5.dp)
+                  .height(3.dp)
                   .align(Alignment.TopCenter)
-                  .background(DenzEmerald),
+                  .background(Color(0xFF39F5AD)),
             )
           }
           Column(
@@ -355,15 +373,15 @@ private fun CompactStudioBottomMenuStrip(
             Icon(
               imageVector = menu.icon(),
               contentDescription = menu.label,
-              tint = if (selected) DenzEmerald else DenzTextSecondary,
-              modifier = Modifier.size(20.dp),
+              tint = if (selected) Color(0xFF39F5AD) else Color(0xFF8FA39B),
+              modifier = Modifier.size(21.dp),
             )
             Spacer(Modifier.height(3.dp))
             Text(
               text = menu.shortLabel,
               style = MaterialTheme.typography.labelSmall,
               fontSize = 11.sp,
-              color = if (selected) DenzEmerald else DenzTextSecondary,
+              color = if (selected) Color(0xFF39F5AD) else Color(0xFF8FA39B),
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
               maxLines = 1,
               softWrap = false,

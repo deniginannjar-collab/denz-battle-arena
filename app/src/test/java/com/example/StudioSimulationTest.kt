@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GiftEventType
 import com.example.domain.model.SessionStatus
@@ -415,7 +417,7 @@ class DashboardRedesignAndLoadoutPersistenceTest {
   val composeRule = createComposeRule()
 
   @Test
-  fun dashboardRemovesQrCardShowsCharacterAndWeaponPanelsAndFullWidthHostCard() {
+  fun dashboardMatchesStudioDesignWithHeroSoldierWeaponRowAndSideBySideBottomCards() {
     val vm = StudioViewModel()
     composeRule.setContent {
       DenzLiveStudioTheme {
@@ -423,24 +425,33 @@ class DashboardRedesignAndLoadoutPersistenceTest {
       }
     }
 
-    // Old QR / Session Code card & GLB Inspector must not exist
-    composeRule.onNodeWithTag("copy_session_code").assertDoesNotExist()
+    // GLB Inspector must stay removed
     composeRule.onNodeWithTag("btn_open_glb_inspector").assertDoesNotExist()
-    composeRule.onNodeWithText("KODE SESI & GABUNG").assertDoesNotExist()
 
-    // Background slot for res/drawable/bg_studio_forest.* & full header subtitle
+    // Full-screen forest backdrop (R.drawable.bg_studio_forest) & full header subtitle + pills
     composeRule.onNodeWithTag("studio_forest_bg_slot").assertIsDisplayed()
+    composeRule.onNodeWithText("DENZ LIVE STUDIO").assertIsDisplayed()
     composeRule.onNodeWithText("DENZ BATTLE ARENA • MYSTIC FOREST").assertIsDisplayed()
+    composeRule.onNodeWithText("PLAYER WEB").assertIsDisplayed()
+    composeRule.onNodeWithText("STANDBY").assertIsDisplayed()
 
-    // Status pills & action buttons fit cleanly
+    // Banner & 3 status pills (including TIKTOK: DISCONNECTED)
+    composeRule.onNodeWithText("PUSAT KENDALI STUDIO / LIVE CONTROL CENTER").assertIsDisplayed()
+    composeRule.onNodeWithText("Bersama Menjelajah, Bersama Menang!").assertIsDisplayed()
     composeRule.onNodeWithTag("status_pill_players").assertIsDisplayed()
     composeRule.onNodeWithTag("status_pill_tiktok").assertIsDisplayed()
     composeRule.onNodeWithTag("status_pill_world").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_pause_event").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_end_session").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_simulation_toggle").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_open_arena_3d").assertIsDisplayed()
+    composeRule.onNodeWithText("TIKTOK: DISCONNECTED").assertIsDisplayed()
+
+    // Center hero soldier image (~30-37% height) & boots tucked slightly behind PILIH KARAKTER
+    composeRule.onNodeWithTag("hero_soldier_full_image").assertIsDisplayed()
+    val bgBounds = composeRule.onNodeWithTag("studio_forest_bg_slot").fetchSemanticsNode().boundsInRoot
+    val heroBounds = composeRule.onNodeWithTag("hero_soldier_full_image").fetchSemanticsNode().boundsInRoot
+    val panelBounds = composeRule.onNodeWithTag("panel_select_character").fetchSemanticsNode().boundsInRoot
+    val navBounds = composeRule.onNodeWithTag("compact_menu_dashboard").fetchSemanticsNode().boundsInRoot
+    assertTrue("Background must extend behind bottom nav", bgBounds.bottom >= navBounds.bottom - 1f)
+    assertTrue("Hero soldier should be proportional (~30-37% screen height)", heroBounds.height in (bgBounds.height * 0.30f)..(bgBounds.height * 0.37f))
+    assertTrue("Hero soldier feet should sit behind/above PILIH KARAKTER", heroBounds.bottom > panelBounds.top && heroBounds.top < panelBounds.top)
 
     // Character selector panel: only SOLDIER is active with checkmark; empty slots keep SOLDIER active
     composeRule.onNodeWithTag("panel_select_character").assertIsDisplayed()
@@ -451,18 +462,34 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithTag("char_card_explorer").performClick()
     assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
 
-    // Active weapon panel & selection update (scroll if needed)
-    composeRule.onNodeWithTag("weapon_card_rifle").performScrollTo().performClick()
+    // Action buttons fit cleanly
+    composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_pause_event").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_end_session").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_simulation_toggle").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_open_arena_3d").assertIsDisplayed()
+
+    // Active weapon panel: 4 horizontal buttons (PISTOL, RIFLE, SHOTGUN, GANTI)
+    composeRule.onNodeWithTag("studio_dashboard_list").performScrollToNode(hasTestTag("weapon_card_rifle"))
+    composeRule.onNodeWithTag("weapon_card_pistol").assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_card_rifle").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
-    composeRule.onNodeWithTag("weapon_card_none").performScrollTo().performClick()
+    composeRule.onNodeWithTag("weapon_card_shotgun").performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.SHOTGUN, vm.uiState.value.arenaWeapon)
+    composeRule.onNodeWithTag("btn_cycle_weapon_panel").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
 
-    // Expanded Host card displays letter 'D' avatar, @Deni_Ginanjar & STATUS: READY
-    composeRule.onNodeWithTag("card_host_active").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("host_avatar_initial").assertIsDisplayed()
-    composeRule.onNodeWithText("D").assertIsDisplayed()
+    // Bottom 2 cards side-by-side (50% : 50%)
+    composeRule.onNodeWithTag("studio_dashboard_list").performScrollToNode(hasTestTag("card_host_active"))
+    val hostBounds = composeRule.onNodeWithTag("card_host_active").fetchSemanticsNode().boundsInRoot
+    val codeBounds = composeRule.onNodeWithTag("card_session_code").fetchSemanticsNode().boundsInRoot
+    assertTrue("Host and session code cards should be side-by-side", kotlin.math.abs(hostBounds.top - codeBounds.top) < 4f)
+    assertTrue("Session code card must sit to the right of host card", codeBounds.left > hostBounds.right)
+    composeRule.onNodeWithTag("host_avatar_photo").assertIsDisplayed()
     composeRule.onNodeWithText("@Deni_Ginanjar").assertIsDisplayed()
-    composeRule.onNodeWithText("STATUS: READY").assertIsDisplayed()
+    composeRule.onNodeWithText("DENZ-7492").assertIsDisplayed()
+    composeRule.onNodeWithTag("copy_session_code").assertIsDisplayed()
+    composeRule.onNodeWithText("Salin Link", useUnmergedTree = true).assertIsDisplayed()
 
     // 4 fixed bottom tabs fit cleanly on 360dp phone screen
     composeRule.onNodeWithTag("compact_menu_dashboard").assertIsDisplayed()
