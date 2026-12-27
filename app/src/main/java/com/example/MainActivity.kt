@@ -11,9 +11,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,24 +30,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.domain.model.StudioMenu
@@ -68,12 +74,15 @@ import com.example.ui.studio.PlayersScreen
 import com.example.ui.studio.SettingsScreen
 import com.example.ui.studio.StudioDashboardScreen
 import com.example.ui.studio.TikTokConnectScreen
+import com.example.ui.theme.DenzBronzeDark
 import com.example.ui.theme.DenzDeepSpace
-import com.example.ui.theme.DenzElectricPurple
+import com.example.ui.theme.DenzEmerald
+import com.example.ui.theme.DenzForestGlass
 import com.example.ui.theme.DenzGlassBorder
+import com.example.ui.theme.DenzGold
 import com.example.ui.theme.DenzLiveStudioTheme
 import com.example.ui.theme.DenzNavyDark
-import com.example.ui.theme.DenzNeonCyan
+import com.example.ui.theme.DenzNavySurface
 import com.example.ui.theme.DenzTextPrimary
 import com.example.ui.theme.DenzTextSecondary
 
@@ -107,12 +116,16 @@ private tailrec fun Context.findActivity(): Activity? =
 fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  var showToolsDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(context) {
+    viewModel.attachPreferences(context)
+  }
 
   val isArenaActive =
     (state.workspaceMode == WorkspaceMode.HOST_STUDIO && state.currentMenu == StudioMenu.BATTLE_ARENA) ||
       (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL && state.participantJoined)
 
-  // Toggle Android Immersive Fullscreen and orientation when entering/exiting Battle Arena
   DisposableEffect(isArenaActive) {
     val activity = context.findActivity()
     if (activity != null) {
@@ -137,6 +150,17 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
     }
   }
 
+  if (showToolsDialog) {
+    StudioSecondaryToolsDialog(
+      currentMenu = state.currentMenu,
+      onSelectMenu = { menu ->
+        showToolsDialog = false
+        viewModel.selectMenu(menu)
+      },
+      onDismiss = { showToolsDialog = false },
+    )
+  }
+
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     containerColor = DenzDeepSpace,
@@ -153,7 +177,6 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
           )
     ) {
       if (isArenaActive) {
-        // Full-bleed Battle Arena / Player 3D view without Studio header or sidebar obstructing play
         if (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL) {
           PlayerPortalScreen(
             state = state,
@@ -174,20 +197,21 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
           DenzBrandHeader(
             state = state,
             onSwitchWorkspace = { mode -> viewModel.setWorkspaceMode(mode) },
+            onOpenToolsMenu = { showToolsDialog = true },
           )
 
           if (state.statusBannerMessage != null) {
             Surface(
-              color = DenzElectricPurple.copy(alpha = 0.25f),
-              border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.55f)),
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+              color = DenzBronzeDark.copy(alpha = 0.36f),
+              border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.65f)),
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
               shape = RoundedCornerShape(10.dp),
             ) {
               Text(
                 text = state.statusBannerMessage ?: "",
                 style = MaterialTheme.typography.bodyMedium,
                 color = DenzTextPrimary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
               )
             }
           }
@@ -280,46 +304,134 @@ private fun CompactStudioBottomMenuStrip(
   currentMenu: StudioMenu,
   onSelectMenu: (StudioMenu) -> Unit,
 ) {
+  val primaryTabs = listOf(
+    StudioMenu.DASHBOARD,
+    StudioMenu.BATTLE_ARENA,
+    StudioMenu.TIKTOK_CONNECT,
+    StudioMenu.PLAYERS,
+  )
+
   Surface(
-    color = DenzNavyDark.copy(alpha = 0.96f),
+    color = DenzNavyDark.copy(alpha = 0.97f),
     border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.55f)),
     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
   ) {
-    LazyRow(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      items(StudioMenu.entries) { menu ->
+      primaryTabs.forEach { menu ->
         val selected = menu == currentMenu
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = if (selected) DenzNeonCyan.copy(alpha = 0.18f) else DenzDeepSpace.copy(alpha = 0.65f),
-          border = BorderStroke(1.dp, if (selected) DenzNeonCyan else DenzGlassBorder.copy(alpha = 0.4f)),
+        Box(
           modifier =
-            Modifier.height(48.dp)
+            Modifier.weight(1f)
+              .height(58.dp)
               .testTag("compact_menu_${menu.name.lowercase()}")
+              .background(
+                if (selected) {
+                  Brush.verticalGradient(
+                    listOf(DenzEmerald.copy(alpha = 0.22f), Color.Transparent)
+                  )
+                } else {
+                  Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                }
+              )
               .clickable { onSelectMenu(menu) },
+          contentAlignment = Alignment.Center,
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+          if (selected) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(2.5.dp)
+                  .align(Alignment.TopCenter)
+                  .background(DenzEmerald),
+            )
+          }
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
           ) {
             Icon(
               imageVector = menu.icon(),
               contentDescription = menu.label,
-              tint = if (selected) DenzNeonCyan else DenzTextSecondary,
-              modifier = Modifier.size(18.dp),
+              tint = if (selected) DenzEmerald else DenzTextSecondary,
+              modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
               text = menu.shortLabel,
-              style = MaterialTheme.typography.labelMedium,
-              color = if (selected) DenzNeonCyan else DenzTextSecondary,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 11.sp,
+              color = if (selected) DenzEmerald else DenzTextSecondary,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              softWrap = false,
             )
           }
         }
       }
     }
   }
+}
+
+@Composable
+private fun StudioSecondaryToolsDialog(
+  currentMenu: StudioMenu,
+  onSelectMenu: (StudioMenu) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val secondaryMenus = listOf(
+    StudioMenu.GIFT_CONTROL,
+    StudioMenu.LEADERBOARD,
+    StudioMenu.MATCH_HISTORY,
+    StudioMenu.SETTINGS,
+  )
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = DenzNavySurface,
+    title = {
+      Text("Menu Studio Lanjutan", color = DenzGold, style = MaterialTheme.typography.titleLarge)
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        secondaryMenus.forEach { menu ->
+          val active = menu == currentMenu
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (active) DenzEmerald.copy(alpha = 0.16f) else DenzForestGlass,
+            border = BorderStroke(1.dp, if (active) DenzEmerald else DenzGlassBorder),
+            modifier =
+              Modifier.fillMaxWidth()
+                .testTag("tools_menu_${menu.name.lowercase()}")
+                .clickable { onSelectMenu(menu) },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = menu.icon(),
+                contentDescription = menu.label,
+                tint = if (active) DenzEmerald else DenzGold,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(Modifier.width(10.dp))
+              Text(
+                text = menu.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = DenzTextPrimary,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+              )
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Tutup", color = DenzGold)
+      }
+    },
+  )
 }

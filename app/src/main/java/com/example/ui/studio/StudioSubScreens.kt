@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
@@ -31,10 +30,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -47,7 +42,6 @@ import com.example.domain.model.StudioUiState
 import com.example.ui.StudioViewModel
 import com.example.ui.components.DenzGlassCard
 import com.example.ui.components.DenzStatusChip
-import com.example.ui.components.GlbInspectorDialog
 import com.example.ui.theme.DenzCrimson
 import com.example.ui.theme.DenzDeepSpace
 import com.example.ui.theme.DenzElectricPurple
@@ -341,12 +335,6 @@ fun SettingsScreen(
   viewModel: StudioViewModel,
   modifier: Modifier = Modifier,
 ) {
-  var showGlbInspector by remember { mutableStateOf(false) }
-
-  if (showGlbInspector) {
-    GlbInspectorDialog(onDismiss = { showGlbInspector = false })
-  }
-
   LazyColumn(
     modifier = modifier.fillMaxSize().padding(14.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -446,28 +434,6 @@ fun SettingsScreen(
             }
             DenzStatusChip(item.status.name, iconColor)
           }
-        }
-      }
-    }
-
-    item {
-      DenzGlassCard(borderColor = DenzGold) {
-        Text("INSPEKTOR STRUKTUR .GLB (SEMENTARA)", style = MaterialTheme.typography.titleMedium, color = DenzGold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-          "Baca seluruh file .glb di assets/models/ (daftar animasi + durasi, bone/joint, mesh, material, vertex & triangles) dan salin hasilnya.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = DenzTextSecondary,
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-          onClick = { showGlbInspector = true },
-          border = BorderStroke(1.dp, DenzGold),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_open_glb_inspector_settings"),
-        ) {
-          Icon(Icons.Filled.DataObject, contentDescription = null, tint = DenzGold)
-          Spacer(Modifier.width(8.dp))
-          Text("Buka Data Struktur .GLB", color = DenzGold)
         }
       }
     }

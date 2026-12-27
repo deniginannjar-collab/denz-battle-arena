@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GiftEventType
 import com.example.domain.model.SessionStatus
@@ -181,10 +182,12 @@ class StudioSimulationTest {
     assertTrue(pocJs.contains("AndroidArenaBridge"))
     assertTrue(pocJs.contains("ResizeObserver"))
 
-    // Sword removed; firearm weapon system attached to mixamorig:RightHand
+    // Sword removed; firearm weapon system supports both mixamorig:RightHand and RightHand
     assertTrue(!pocJs.contains("TempRightHandSword"))
     assertTrue(!pocJs.contains("createTempWeaponAccessory"))
     assertTrue(pocJs.contains("mixamorig:RightHand"))
+    assertTrue(pocJs.contains("'RightHand'"))
+    assertTrue(pocJs.contains("AVATURN"))
     assertTrue(pocJs.contains("Weapon_Pistol"))
     assertTrue(pocJs.contains("Weapon_Rifle"))
     assertTrue(pocJs.contains("Weapon_Shotgun"))
@@ -194,6 +197,39 @@ class StudioSimulationTest {
     assertTrue(pocJs.contains("showWeapon"))
     assertTrue(pocJs.contains("cycleWeapon"))
     assertTrue(pocJs.contains("onGameEvent"))
+
+    // All 9 soldier_sf animations mapped to arena game events
+    listOf(
+      "Running",
+      "Walking",
+      "Arise",
+      "Attack",
+      "Dead",
+      "Idle",
+      "Skill_03",
+      "Boxing_Practice",
+      "Unsteady_Walk",
+    ).forEach { animName ->
+      assertTrue("Missing animation mapping for $animName", pocJs.contains(animName))
+    }
+    assertTrue(pocJs.contains("triggerEmote"))
+    assertTrue(pocJs.contains("triggerSabotage"))
+    assertTrue(pocJs.contains("triggerDead"))
+    assertTrue(pocJs.contains("triggerRevive"))
+    assertTrue(pocJs.contains("crossFadeTo"))
+    assertTrue(pocJs.contains("setEffectiveTimeScale"))
+    assertTrue(pocJs.contains("clampWhenFinished = true"))
+    assertTrue(pocJs.contains("1.15"))
+    assertTrue(pocJs.contains("1.6"))
+    assertTrue(pocJs.contains("< 0.25"))
+    assertTrue(pocJs.contains("Brag_n_Claps_Clean"))
+    assertTrue(pocJs.contains("avatar_brag_claps.glb"))
+    assertTrue(pocJs.contains("loadSpectatorCelebrationAvatar"))
+    assertTrue(pocJs.contains("triggerWinnerCelebration"))
+    assertTrue(
+      pocJs.contains("root.getObjectByName('mixamorig:RightHand') || root.getObjectByName('RightHand')") ||
+        (pocJs.contains("getObjectByName('mixamorig:RightHand')") && pocJs.contains("getObjectByName('RightHand')"))
+    )
 
     assertEquals(
       "model/gltf-binary",
@@ -248,6 +284,7 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_emote").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_camera_switch").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_camera_zoom").assertIsDisplayed()
     composeRule.onNodeWithTag("arena_graphics_cycle").assertIsDisplayed()
@@ -325,41 +362,12 @@ class ArenaUltraWideFullscreenUiTest {
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
-class GlbInspectorVerificationTest {
+class AnimationMappingAndUiCleanupTest {
   @get:Rule
   val composeRule = createComposeRule()
 
   @Test
-  fun glbInspectorReadsAllAssetModelsAccurately() {
-    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-    val reports = com.example.engine.GlbStructureInspector.inspectAll(context)
-    assertTrue(reports.size >= 4)
-
-    val soldier = reports.first { it.fileName == "soldier_sf.glb" }
-    assertEquals(9, soldier.animations.size)
-    assertEquals("Running", soldier.animations[0].name)
-    assertTrue(soldier.animations[0].durationSeconds > 0.5)
-    assertEquals("Idle", soldier.animations[5].name)
-    assertEquals(34, soldier.bones.size)
-    assertTrue(soldier.bones.contains("mixamorig:RightHand"))
-    assertEquals("Mesh_0", soldier.meshPrimitives.first().meshName)
-    assertEquals("Material_0", soldier.meshPrimitives.first().materialName)
-    assertEquals(14251, soldier.totalVertices)
-    assertEquals(19148, soldier.totalTriangles)
-
-    val meshy = reports.first { it.fileName == "Meshy_AI_soldier_sf_20261226_animate.glb" }
-    assertEquals(7, meshy.animations.size)
-    assertEquals(34, meshy.bones.size)
-
-    val combined = com.example.engine.GlbStructureInspector.formatCombinedReport(reports)
-    assertTrue(combined.contains("[0] Running"))
-    assertTrue(combined.contains("mixamorig:RightHand"))
-    assertTrue(combined.contains("Total Vertex   : 14251"))
-    assertTrue(combined.contains("Total Triangles: 19148"))
-  }
-
-  @Test
-  fun glbInspectorDialogDisplaysReportAndCopiesToClipboard() {
+  fun dashboardAndSettingsNoLongerShowTemporaryGlbInspector() {
     val vm = StudioViewModel()
     composeRule.setContent {
       DenzLiveStudioTheme {
@@ -370,15 +378,112 @@ class GlbInspectorVerificationTest {
         )
       }
     }
+    composeRule.onNodeWithTag("btn_open_glb_inspector").assertDoesNotExist()
+  }
 
-    composeRule.onNodeWithTag("btn_open_glb_inspector").performClick()
-    composeRule.onNodeWithTag("glb_inspector_dialog").assertIsDisplayed()
-    composeRule.waitUntil(timeoutMillis = 5000) {
-      runCatching {
-        composeRule.onNodeWithTag("glb_inspector_report_text").assertIsDisplayed()
-      }.isSuccess
+  @Test
+  fun settingsScreenNoLongerShowsTemporaryGlbInspector() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        com.example.ui.studio.SettingsScreen(
+          state = vm.uiState.value,
+          viewModel = vm,
+        )
+      }
     }
-    composeRule.onNodeWithTag("btn_copy_glb_data").performClick()
-    composeRule.onNodeWithText("Data Tersalin!").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_open_glb_inspector_settings").assertDoesNotExist()
+  }
+
+  @Test
+  fun sabotageStateActivatesAndElixirClearsSabotage() {
+    val vm = StudioViewModel()
+    assertTrue(!vm.uiState.value.arenaSummary.playerSabotaged)
+
+    vm.setPlayerSabotaged(true)
+    assertTrue(vm.uiState.value.arenaSummary.playerSabotaged)
+
+    vm.useElixir()
+    assertTrue(!vm.uiState.value.arenaSummary.playerSabotaged)
   }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w360dp-h840dp-port")
+class DashboardRedesignAndLoadoutPersistenceTest {
+  @get:Rule
+  val composeRule = createComposeRule()
+
+  @Test
+  fun dashboardRemovesQrCardShowsCharacterAndWeaponPanelsAndFullWidthHostCard() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        DenzLiveStudioApp(viewModel = vm)
+      }
+    }
+
+    // Old QR / Session Code card & GLB Inspector must not exist
+    composeRule.onNodeWithTag("copy_session_code").assertDoesNotExist()
+    composeRule.onNodeWithTag("btn_open_glb_inspector").assertDoesNotExist()
+    composeRule.onNodeWithText("KODE SESI & GABUNG").assertDoesNotExist()
+
+    // Background slot for res/drawable/bg_studio_forest.* & full header subtitle
+    composeRule.onNodeWithTag("studio_forest_bg_slot").assertIsDisplayed()
+    composeRule.onNodeWithText("DENZ BATTLE ARENA • MYSTIC FOREST").assertIsDisplayed()
+
+    // Status pills & action buttons fit cleanly
+    composeRule.onNodeWithTag("status_pill_players").assertIsDisplayed()
+    composeRule.onNodeWithTag("status_pill_tiktok").assertIsDisplayed()
+    composeRule.onNodeWithTag("status_pill_world").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_pause_event").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_end_session").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_simulation_toggle").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_open_arena_3d").assertIsDisplayed()
+
+    // Character selector panel: only SOLDIER is active with checkmark; empty slots keep SOLDIER active
+    composeRule.onNodeWithTag("panel_select_character").assertIsDisplayed()
+    composeRule.onNodeWithTag("char_check_soldier", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("char_check_explorer", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("char_check_scout", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("char_check_medic", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("char_card_explorer").performClick()
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+
+    // Active weapon panel & selection update (scroll if needed)
+    composeRule.onNodeWithTag("weapon_card_rifle").performScrollTo().performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
+    composeRule.onNodeWithTag("weapon_card_none").performScrollTo().performClick()
+    assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
+
+    // Expanded Host card displays letter 'D' avatar, @Deni_Ginanjar & STATUS: READY
+    composeRule.onNodeWithTag("card_host_active").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("host_avatar_initial").assertIsDisplayed()
+    composeRule.onNodeWithText("D").assertIsDisplayed()
+    composeRule.onNodeWithText("@Deni_Ginanjar").assertIsDisplayed()
+    composeRule.onNodeWithText("STATUS: READY").assertIsDisplayed()
+
+    // 4 fixed bottom tabs fit cleanly on 360dp phone screen
+    composeRule.onNodeWithTag("compact_menu_dashboard").assertIsDisplayed()
+    composeRule.onNodeWithTag("compact_menu_battle_arena").assertIsDisplayed()
+    composeRule.onNodeWithTag("compact_menu_tiktok_connect").assertIsDisplayed()
+    composeRule.onNodeWithTag("compact_menu_players").assertIsDisplayed()
+    composeRule.onNodeWithTag("compact_menu_settings").assertDoesNotExist()
+  }
+
+  @Test
+  fun selectedCharacterAndWeaponLoadoutPersistAcrossSessions() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val vm1 = StudioViewModel()
+    vm1.attachPreferences(context)
+    vm1.selectCharacterPreset(com.example.domain.model.ArenaCharacterPreset.SOLDIER)
+    vm1.setArenaWeapon(com.example.domain.model.ArenaWeaponType.SHOTGUN)
+
+    val vm2 = StudioViewModel()
+    vm2.attachPreferences(context)
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm2.uiState.value.selectedCharacter)
+    assertEquals(com.example.domain.model.ArenaWeaponType.SHOTGUN, vm2.uiState.value.arenaWeapon)
+  }
+}
+

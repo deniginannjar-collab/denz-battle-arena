@@ -1,9 +1,5 @@
 package com.example.ui.studio
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,39 +8,34 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DataObject
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -56,47 +47,44 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.model.ActivityKind
+import com.example.domain.model.ArenaCharacterPreset
 import com.example.domain.model.ArenaWeaponType
-import com.example.domain.model.CameraMode
-import com.example.domain.model.GraphicsQuality
-import com.example.domain.model.RendererEngine
 import com.example.domain.model.SessionStatus
-import com.example.domain.model.StudioMenu
 import com.example.domain.model.StudioUiState
+import com.example.domain.model.TikTokConnectionStatus
 import com.example.domain.model.WorldRegion
 import com.example.ui.StudioViewModel
-import com.example.ui.components.Arena3DWebView
-import com.example.ui.components.ArenaWebController
 import com.example.ui.components.DenzGlassCard
-import com.example.ui.components.DenzQrPreviewBox
 import com.example.ui.components.DenzStatusChip
-import com.example.ui.components.GlbInspectorDialog
-import com.example.ui.components.VirtualJoystick
+import com.example.ui.components.StudioForestBackgroundSlot
+import com.example.ui.theme.DenzBronzeBright
+import com.example.ui.theme.DenzBronzeDark
 import com.example.ui.theme.DenzCrimson
+import com.example.ui.theme.DenzCrimsonDeep
 import com.example.ui.theme.DenzDeepSpace
-import com.example.ui.theme.DenzElectricPurple
 import com.example.ui.theme.DenzEmerald
+import com.example.ui.theme.DenzEmeraldDeep
+import com.example.ui.theme.DenzForestGlass
 import com.example.ui.theme.DenzGlassBorder
 import com.example.ui.theme.DenzGold
+import com.example.ui.theme.DenzNavyDark
 import com.example.ui.theme.DenzNavyElevated
-import com.example.ui.theme.DenzNeonCyan
 import com.example.ui.theme.DenzTextMuted
 import com.example.ui.theme.DenzTextPrimary
 import com.example.ui.theme.DenzTextSecondary
@@ -108,694 +96,359 @@ fun StudioDashboardScreen(
   onOpenArena: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val clipboard = LocalClipboardManager.current
-  var showGlbInspector by remember { mutableStateOf(false) }
+  Box(modifier = modifier.fillMaxSize().background(DenzDeepSpace)) {
+    // Background slot: automatically displays res/drawable/bg_studio_forest.* when placed
+    StudioForestBackgroundSlot(
+      modifier = Modifier.fillMaxSize().testTag("studio_forest_bg_slot"),
+    )
 
-  if (showGlbInspector) {
-    GlbInspectorDialog(onDismiss = { showGlbInspector = false })
-  }
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      // 1. Hero Studio Banner + 3 Status Chips
+      item {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          val isCompact = maxWidth < 380.dp
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = DenzForestGlass,
+              border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.6f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(
+                  text = "PUSAT KENDALI STUDIO / LIVE CONTROL CENTER",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontSize = if (isCompact) 11.2.sp else 13.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = DenzTextPrimary,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                  text = "Bersama Menjelajah, Bersama Menang!",
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontSize = if (isCompact) 11.sp else 12.sp,
+                  color = DenzGold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+            }
 
-  LazyColumn(
-    modifier = modifier.fillMaxSize().padding(14.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    // 1. Hero Studio Banner + Session Controls
-    item {
-      DenzGlassCard(borderColor = DenzNeonCyan) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "PUSAT KENDALI STUDIO",
-              style = MaterialTheme.typography.labelSmall,
-              color = DenzNeonCyan,
-            )
-            Text(
-              text = "DENZ BATTLE ARENA — LIVE CONTROL",
-              style = MaterialTheme.typography.headlineMedium,
-              color = DenzTextPrimary,
-            )
-            Text(
-              text = "Bersama Menjelajah, Bersama Menang!",
-              style = MaterialTheme.typography.bodyMedium,
-              color = DenzGold,
-            )
+            // 3 Compact Status Pills (Pemain, TikTok, Dunia)
+            val chipFont = if (isCompact) 8.2.sp else 9.2.sp
+            val tikTokValue =
+              if (state.tikTokStatus == TikTokConnectionStatus.NOT_CONNECTED) "OFFLINE"
+              else "SIMULASI"
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              HeroStatusPill(
+                icon = Icons.Filled.Groups,
+                prefix = "PEMAIN:",
+                value = "${state.onlineCount} AKTIF",
+                accent = DenzEmerald,
+                fontSize = chipFont,
+                modifier = Modifier.weight(0.95f).testTag("status_pill_players"),
+              )
+              HeroStatusPill(
+                icon = Icons.Filled.LiveTv,
+                prefix = "TIKTOK:",
+                value = tikTokValue,
+                accent = DenzCrimson,
+                fontSize = chipFont,
+                modifier = Modifier.weight(0.98f).testTag("status_pill_tiktok"),
+              )
+              HeroStatusPill(
+                icon = Icons.Filled.Public,
+                prefix = "DUNIA:",
+                value = "MYSTIC FOREST",
+                accent = DenzEmerald,
+                fontSize = chipFont,
+                modifier = Modifier.weight(1.22f).testTag("status_pill_world"),
+              )
+            }
           }
-          DenzStatusChip(
-            text = state.sessionStatus.label,
-            color =
-              when (state.sessionStatus) {
-                SessionStatus.ACTIVE -> DenzEmerald
-                SessionStatus.PAUSED -> DenzGold
-                SessionStatus.IDLE -> DenzTextSecondary
-              },
-          )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // KPI Metric Strip
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          MetricTile("Pemain Online", "${state.onlineCount} Aktif", DenzNeonCyan, Modifier.weight(1f))
-          MetricTile("TikTok LIVE", state.tikTokStatus.label, DenzCrimson, Modifier.weight(1f))
-          MetricTile("Dunia Aktif", "Mystic Forest", DenzEmerald, Modifier.weight(1f))
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Primary Studio Buttons
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Button(
-            onClick = { viewModel.startSession() },
-            colors = ButtonDefaults.buttonColors(containerColor = DenzNeonCyan, contentColor = DenzDeepSpace),
-            modifier = Modifier.weight(1f).testTag("btn_start_session"),
-          ) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Start", maxLines = 1)
-          }
-          OutlinedButton(
-            onClick = { viewModel.pauseSession() },
-            border = BorderStroke(1.dp, DenzGold),
-            modifier = Modifier.weight(1f).testTag("btn_pause_event"),
-          ) {
-            Icon(Icons.Filled.Pause, contentDescription = null, tint = DenzGold, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(if (state.sessionStatus == SessionStatus.PAUSED) "Resume" else "Pause", color = DenzGold, maxLines = 1)
-          }
-          OutlinedButton(
-            onClick = { viewModel.endSession() },
-            border = BorderStroke(1.dp, DenzCrimson),
-            modifier = Modifier.weight(1f).testTag("btn_end_session"),
-          ) {
-            Icon(Icons.Filled.Stop, contentDescription = null, tint = DenzCrimson, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("End", color = DenzCrimson, maxLines = 1)
-          }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Button(
-            onClick = { viewModel.toggleSimulation() },
-            colors =
-              ButtonDefaults.buttonColors(
-                containerColor = if (state.simulationRunning) DenzEmerald else DenzElectricPurple,
-                contentColor = if (state.simulationRunning) DenzDeepSpace else DenzTextPrimary,
-              ),
-            modifier = Modifier.weight(1f).testTag("btn_simulation_toggle"),
-          ) {
-            Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-              if (state.simulationRunning) "Stop Simulation" else "Simulation Mode",
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-
-          Button(
-            onClick = onOpenArena,
-            colors = ButtonDefaults.buttonColors(containerColor = DenzNavyElevated, contentColor = DenzNeonCyan),
-            border = BorderStroke(1.dp, DenzNeonCyan),
-            modifier = Modifier.weight(1f).testTag("btn_open_arena_3d"),
-          ) {
-            Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Main 3D Arena", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedButton(
-          onClick = { showGlbInspector = true },
-          border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.75f)),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_open_glb_inspector"),
-        ) {
-          Icon(Icons.Filled.DataObject, contentDescription = null, tint = DenzGold, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Inspeksi Struktur .GLB (Sementara)", color = DenzGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
-    }
 
-    // 2. Host Active Character + Session Join Code & QR
-    item {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        DenzGlassCard(modifier = Modifier.weight(1f), borderColor = DenzElectricPurple) {
-          Text("HOST AKTIF DI DUNIA", style = MaterialTheme.typography.labelSmall, color = DenzElectricPurple)
-          Spacer(Modifier.height(4.dp))
-          Text(state.hostPlayer.name, style = MaterialTheme.typography.titleMedium, color = DenzTextPrimary)
-          Text(
-            "Lv ${state.hostPlayer.level} • XP ${state.hostPlayer.xp}",
-            style = MaterialTheme.typography.labelMedium,
-            color = DenzGold,
-          )
-          Spacer(Modifier.height(6.dp))
-          Text("HP ${state.hostPlayer.hp}/${state.hostPlayer.maxHp}", style = MaterialTheme.typography.labelSmall, color = DenzTextSecondary)
-          LinearProgressIndicator(
-            progress = { state.hostPlayer.hp.toFloat() / state.hostPlayer.maxHp },
-            color = DenzEmerald,
-            trackColor = DenzDeepSpace,
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
-          )
-          Spacer(Modifier.height(6.dp))
-          Text(
-            "Pos: (${"%.1f".format(state.hostPlayer.x)}, ${"%.1f".format(state.hostPlayer.z)})",
-            style = MaterialTheme.typography.labelSmall,
-            color = DenzTextMuted,
-          )
-        }
+      // Clean open space over bg_studio_forest slot
+      item {
+        Spacer(Modifier.height(34.dp))
+      }
 
-        DenzGlassCard(modifier = Modifier.weight(1f), borderColor = DenzNeonCyan) {
-          Text("KODE SESI & GABUNG", style = MaterialTheme.typography.labelSmall, color = DenzNeonCyan)
-          Spacer(Modifier.height(6.dp))
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DenzQrPreviewBox(seedText = state.joinUrl)
-            Column(modifier = Modifier.weight(1f)) {
-              Text(state.sessionCode, style = MaterialTheme.typography.titleLarge, color = DenzGold)
-              Text(
-                state.joinUrl,
-                style = MaterialTheme.typography.labelSmall,
-                color = DenzTextSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-              )
-              IconButton(
-                onClick = { clipboard.setText(AnnotatedString(state.sessionCode)) },
-                modifier = Modifier.testTag("copy_session_code"),
+      // 2. Panel "PILIH KARAKTER" — minimalist dark-glass slots (no cartoon icons)
+      item {
+        CharacterSelectorPanel(
+          selected = state.selectedCharacter,
+          onSelect = { viewModel.selectCharacterPreset(it) },
+          onCycle = { viewModel.cycleCharacterPreset(it) },
+        )
+      }
+
+      // 3. Session & Arena Control Buttons
+      item {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          val isCompact = maxWidth < 380.dp
+          val primaryBtnFont = if (isCompact) 12.sp else 13.sp
+          val secondaryBtnFont = if (isCompact) 11.5.sp else 12.5.sp
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = { viewModel.startSession() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = DenzEmeraldDeep,
+                  contentColor = DenzTextPrimary,
+                ),
+                border = BorderStroke(1.2.dp, DenzEmerald.copy(alpha = 0.85f)),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_start_session"),
               ) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = "Salin Kode Sesi", tint = DenzNeonCyan, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = "START",
+                  fontSize = primaryBtnFont,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+
+              OutlinedButton(
+                onClick = { viewModel.pauseSession() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = DenzBronzeDark.copy(alpha = 0.72f),
+                  contentColor = DenzBronzeBright,
+                ),
+                border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.8f)),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_pause_event"),
+              ) {
+                Icon(Icons.Filled.Pause, contentDescription = null, tint = DenzBronzeBright, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = if (state.sessionStatus == SessionStatus.PAUSED) "RESUME" else "PAUSE",
+                  color = DenzBronzeBright,
+                  fontSize = primaryBtnFont,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+
+              OutlinedButton(
+                onClick = { viewModel.endSession() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = DenzCrimsonDeep.copy(alpha = 0.82f),
+                  contentColor = Color(0xFFFFB4B8),
+                ),
+                border = BorderStroke(1.dp, DenzCrimson.copy(alpha = 0.85f)),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_end_session"),
+              ) {
+                Icon(Icons.Filled.Stop, contentDescription = null, tint = Color(0xFFFFB4B8), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = "END",
+                  color = Color(0xFFFFB4B8),
+                  fontSize = primaryBtnFont,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = { viewModel.toggleSimulation() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = if (state.simulationRunning) DenzEmeraldDeep else DenzNavyElevated.copy(alpha = 0.92f),
+                  contentColor = if (state.simulationRunning) DenzEmerald else DenzTextPrimary,
+                ),
+                border = BorderStroke(1.dp, if (state.simulationRunning) DenzEmerald else DenzGlassBorder),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_simulation_toggle"),
+              ) {
+                Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                  text = if (state.simulationRunning) "STOP SIMULASI" else "MODE SIMULASI",
+                  fontSize = secondaryBtnFont,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+
+              Button(
+                onClick = onOpenArena,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = DenzNavyElevated.copy(alpha = 0.94f),
+                  contentColor = DenzBronzeBright,
+                ),
+                border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.85f)),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_open_arena_3d"),
+              ) {
+                Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = DenzGold, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                  text = "ARENA 3D",
+                  color = DenzTextPrimary,
+                  fontSize = secondaryBtnFont,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false,
+                )
               }
             }
           }
         }
       }
-    }
 
-    // 3. Five Open-World Regions Overview (Mystic Forest Playable + Roadmap)
-    item {
-      DenzGlassCard {
-        Text("DUNIA PETUALANGAN (OPEN WORLD)", style = MaterialTheme.typography.labelSmall, color = DenzNeonCyan)
-        Spacer(Modifier.height(8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          items(WorldRegion.entries) { region ->
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = if (region.isPlayableNow) DenzNavyElevated else DenzDeepSpace.copy(alpha = 0.7f),
-              border = BorderStroke(1.dp, if (region.isPlayableNow) DenzEmerald else DenzGlassBorder),
-              modifier =
-                Modifier.width(210.dp)
-                  .clickable { if (region.isPlayableNow) onOpenArena() },
-            ) {
-              Column(modifier = Modifier.padding(12.dp)) {
+      // 4. Panel "SENJATA AKTIF" — clean text-only modular slots
+      item {
+        ActiveWeaponPanel(
+          activeWeapon = state.arenaWeapon,
+          onSelectWeapon = { viewModel.setArenaWeapon(it) },
+          onCycleWeapon = { viewModel.cycleArenaWeapon() },
+        )
+      }
+
+      // 5. Expanded Full-Width Card "HOST AKTIF DI DUNIA" — clean letter initial avatar
+      item {
+        HostWorldSummaryCard(state = state)
+      }
+
+      // 6. Five Open-World Regions Overview
+      item {
+        DenzGlassCard(borderColor = DenzGold) {
+          Text(
+            text = "DUNIA PETUALANGAN (OPEN WORLD)",
+            style = MaterialTheme.typography.labelSmall,
+            color = DenzGold,
+            fontWeight = FontWeight.Bold,
+          )
+          Spacer(Modifier.height(8.dp))
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(WorldRegion.entries) { region ->
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (region.isPlayableNow) DenzNavyElevated else DenzDeepSpace.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, if (region.isPlayableNow) DenzEmerald else DenzGlassBorder),
+                modifier =
+                  Modifier.width(210.dp)
+                    .clickable { if (region.isPlayableNow) onOpenArena() },
+              ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(region.title, style = MaterialTheme.typography.titleMedium, color = DenzTextPrimary)
+                    DenzStatusChip(
+                      text = if (region.isPlayableNow) "PLAYABLE" else "TAHAP LANJUT",
+                      color = if (region.isPlayableNow) DenzEmerald else DenzTextMuted,
+                    )
+                  }
+                  Spacer(Modifier.height(6.dp))
+                  Text(
+                    region.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DenzTextSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 7. Live Events & Community Activity Feed
+      item {
+        DenzGlassCard(borderColor = DenzGold) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "AKTIVITAS KOMENTAR, GIFT & EVENT",
+              style = MaterialTheme.typography.labelSmall,
+              color = DenzGold,
+              fontWeight = FontWeight.Bold,
+            )
+            if (state.simulationRunning) {
+              DenzStatusChip(text = "SIMULATED STREAM", color = DenzEmerald)
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+
+          if (state.activeEvents.isNotEmpty()) {
+            state.activeEvents.forEach { evt ->
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = DenzBronzeDark.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, DenzGold),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+              ) {
                 Row(
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.padding(10.dp),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text(region.title, style = MaterialTheme.typography.titleMedium, color = DenzTextPrimary)
-                  DenzStatusChip(
-                    text = if (region.isPlayableNow) "PLAYABLE" else "TAHAP LANJUT",
-                    color = if (region.isPlayableNow) DenzEmerald else DenzTextMuted,
-                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(evt.title, style = MaterialTheme.typography.titleMedium, color = DenzBronzeBright)
+                    Text("Dari ${evt.sourceLabel}", style = MaterialTheme.typography.labelSmall, color = DenzTextSecondary)
+                  }
+                  DenzStatusChip(text = "${evt.remainingSeconds}s", color = DenzEmerald)
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                  region.subtitle,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = DenzTextSecondary,
-                  maxLines = 3,
-                  overflow = TextOverflow.Ellipsis,
-                )
               }
             }
           }
-        }
-      }
-    }
 
-    // 4. Live Events & Community Activity Feed
-    item {
-      DenzGlassCard(borderColor = DenzElectricPurple) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text("AKTIVITAS KOMENTAR, GIFT & EVENT", style = MaterialTheme.typography.labelSmall, color = DenzElectricPurple)
-          if (state.simulationRunning) {
-            DenzStatusChip(text = "SIMULATED STREAM", color = DenzEmerald)
-          }
-        }
-        Spacer(Modifier.height(8.dp))
-
-        if (state.activeEvents.isNotEmpty()) {
-          state.activeEvents.forEach { evt ->
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzElectricPurple.copy(alpha = 0.18f),
-              border = BorderStroke(1.dp, DenzElectricPurple),
-              modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            ) {
-              Row(
-                modifier = Modifier.padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(evt.title, style = MaterialTheme.typography.titleMedium, color = DenzGold)
-                  Text("Dari ${evt.sourceLabel}", style = MaterialTheme.typography.labelSmall, color = DenzTextSecondary)
-                }
-                DenzStatusChip(text = "${evt.remainingSeconds}s", color = DenzNeonCyan)
+          state.activityFeed.take(8).forEach { act ->
+            val badgeColor =
+              when (act.kind) {
+                ActivityKind.GIFT -> DenzGold
+                ActivityKind.COMBAT -> DenzCrimson
+                ActivityKind.COMMENT -> DenzEmerald
+                ActivityKind.SYSTEM -> DenzEmerald
               }
-            }
-          }
-        }
-
-        state.activityFeed.take(8).forEach { act ->
-          val badgeColor =
-            when (act.kind) {
-              ActivityKind.GIFT -> DenzGold
-              ActivityKind.COMBAT -> DenzCrimson
-              ActivityKind.COMMENT -> DenzNeonCyan
-              ActivityKind.SYSTEM -> DenzEmerald
-            }
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.Top,
-          ) {
-            DenzStatusChip(text = act.timestampLabel, color = badgeColor)
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text(act.author, style = MaterialTheme.typography.labelMedium, color = DenzTextPrimary, fontWeight = FontWeight.Bold)
-              Text(act.message, style = MaterialTheme.typography.bodyMedium, color = DenzTextSecondary)
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private tailrec fun Context.findHostActivity(): Activity? =
-  when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findHostActivity()
-    else -> null
-  }
-
-@Composable
-fun BattleArenaScreen(
-  state: StudioUiState,
-  viewModel: StudioViewModel,
-  onExitArena: () -> Unit,
-  isParticipantMode: Boolean = false,
-  modifier: Modifier = Modifier,
-) {
-  val controller = remember { ArenaWebController() }
-  val activePlayer = if (isParticipantMode) state.participantPlayer else state.hostPlayer
-  val context = androidx.compose.ui.platform.LocalContext.current
-
-  BoxWithConstraints(modifier = modifier.fillMaxSize().background(DenzDeepSpace)) {
-    val isLandscape = maxWidth > maxHeight
-
-    if (!isLandscape) {
-      // Portrait orientation prompt: DENZ BATTLE ARENA requires horizontal 16:9 play
-      Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-      ) {
-        DenzGlassCard(
-          borderColor = DenzNeonCyan,
-          modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Surface(
-              shape = CircleShape,
-              color = DenzNeonCyan.copy(alpha = 0.16f),
-              border = BorderStroke(1.5.dp, DenzNeonCyan),
-              modifier = Modifier.size(68.dp),
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+              verticalAlignment = Alignment.Top,
             ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Filled.ScreenRotation,
-                  contentDescription = "Putar HP ke posisi horizontal",
-                  tint = DenzNeonCyan,
-                  modifier = Modifier.size(34.dp),
-                )
-              }
-            }
-
-            Text(
-              text = "Putar HP ke posisi horizontal untuk bermain",
-              style = MaterialTheme.typography.headlineMedium,
-              color = DenzTextPrimary,
-              textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Text(
-              text = "DENZ BATTLE ARENA (Mystic Forest 3D) dirancang khusus untuk mode landscape 16:9 agar area pandang luas dan kontrol joystick + skill optimal.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = DenzTextSecondary,
-              textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-
-            Button(
-              onClick = {
-                context.findHostActivity()?.requestedOrientation =
-                  ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-              },
-              colors = ButtonDefaults.buttonColors(containerColor = DenzNeonCyan, contentColor = DenzDeepSpace),
-              modifier = Modifier.fillMaxWidth().testTag("btn_force_landscape"),
-            ) {
-              Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(18.dp))
+              DenzStatusChip(text = act.timestampLabel, color = badgeColor)
               Spacer(Modifier.width(8.dp))
-              Text("Aktifkan Mode Landscape (16:9)")
-            }
-
-            OutlinedButton(
-              onClick = onExitArena,
-              border = BorderStroke(1.dp, DenzGlassBorder),
-              modifier = Modifier.fillMaxWidth().testTag("btn_exit_portrait_arena"),
-            ) {
-              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = DenzTextSecondary, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Kembali ke Dashboard", color = DenzTextSecondary)
-            }
-          }
-        }
-      }
-    } else {
-      // Fullscreen Landscape Arena Viewport (fills 100% of 16:9, 20:9, and tablet screens)
-      Box(modifier = Modifier.fillMaxSize()) {
-        Arena3DWebView(
-          state = state,
-          controller = controller,
-          onBridgeEvent = { type, payload -> viewModel.onArenaBridgeEvent(type, payload) },
-          modifier = Modifier.fillMaxSize(),
-        )
-
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        ) {
-        // TOP HUD: Left (Player Name, Level, HP, XP) | Right (Camera, Graphics, Engine, SIM, Exit)
-        Row(
-          modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.Top,
-        ) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = DenzDeepSpace.copy(alpha = 0.78f),
-            border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.72f)),
-            modifier = Modifier.widthIn(min = 210.dp, max = 300.dp),
-          ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  "${activePlayer.name} • Lv ${activePlayer.level}",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = DenzNeonCyan,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  "${state.onlineCount} Online",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = DenzEmerald,
-                )
-              }
-              Spacer(Modifier.height(4.dp))
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("HP", style = MaterialTheme.typography.labelSmall, color = DenzEmerald)
-                LinearProgressIndicator(
-                  progress = { activePlayer.hp.toFloat() / activePlayer.maxHp },
-                  color = DenzEmerald,
-                  trackColor = DenzNavyElevated,
-                  modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(4.dp)),
-                )
-                Text("${activePlayer.hp}/${activePlayer.maxHp}", style = MaterialTheme.typography.labelSmall, color = DenzTextPrimary)
-              }
-              Spacer(Modifier.height(3.dp))
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("XP", style = MaterialTheme.typography.labelSmall, color = DenzGold)
-                val xpFraction = ((activePlayer.xp % 150) / 150f).coerceIn(0.05f, 1f)
-                LinearProgressIndicator(
-                  progress = { xpFraction },
-                  color = DenzGold,
-                  trackColor = DenzNavyElevated,
-                  modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp)),
-                )
-                Text("${activePlayer.xp}", style = MaterialTheme.typography.labelSmall, color = DenzGold)
-              }
-              Spacer(Modifier.height(3.dp))
-              Text(
-                state.arenaSummary.nearbyTargetLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = DenzTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (state.simulationRunning) {
-              DenzStatusChip("SIM", DenzEmerald)
-            }
-
-            if (isParticipantMode) {
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = DenzDeepSpace.copy(alpha = 0.82f),
-                border = BorderStroke(1.dp, DenzGold),
-                modifier = Modifier.clickable { viewModel.simulateDisconnectReconnect(activePlayer.id) },
-              ) {
-                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                  Icon(Icons.Filled.Refresh, contentDescription = "Reconnect", tint = DenzGold, modifier = Modifier.size(16.dp))
-                }
-              }
-            }
-
-            var camZoomPreset by remember { androidx.compose.runtime.mutableIntStateOf(1) }
-            val zoomLabels = listOf("Dekat", "Sedang", "Jauh")
-            val zoomDists = listOf(4.6f, 6.6f, 9.2f)
-
-            val isUnarmed = state.arenaWeapon == ArenaWeaponType.UNARMED
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, if (isUnarmed) DenzTextMuted else DenzGold.copy(alpha = 0.85f)),
-              modifier =
-                Modifier.minimumInteractiveComponentSize()
-                  .testTag("arena_weapon_cycle")
-                  .clickable { viewModel.cycleArenaWeapon() },
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.GpsFixed,
-                  contentDescription = "Ganti Senjata",
-                  tint = if (isUnarmed) DenzTextSecondary else DenzGold,
-                  modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = state.arenaWeapon.label,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = if (isUnarmed) DenzTextSecondary else DenzGold,
-                )
-              }
-            }
-
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, DenzElectricPurple),
-              modifier =
-                Modifier.testTag("arena_camera_switch")
-                  .clickable { viewModel.toggleCameraMode() },
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(Icons.Filled.CameraAlt, contentDescription = "Switch Kamera", tint = DenzNeonCyan, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(
-                  if (state.cameraMode == CameraMode.THIRD_PERSON) "TP Cam" else "FP Cam",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = DenzTextPrimary,
-                )
-              }
-            }
-
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.7f)),
-              modifier =
-                Modifier.testTag("arena_camera_zoom")
-                  .clickable {
-                    camZoomPreset = (camZoomPreset + 1) % zoomDists.size
-                    controller.setCameraDistance(zoomDists[camZoomPreset])
-                  },
-            ) {
-              Text(
-                "Zoom: ${zoomLabels[camZoomPreset]}",
-                style = MaterialTheme.typography.labelSmall,
-                color = DenzNeonCyan,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 11.dp),
-              )
-            }
-
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, DenzGlassBorder),
-              modifier =
-                Modifier.testTag("arena_graphics_cycle")
-                  .clickable {
-                    val next =
-                      when (state.graphicsQuality) {
-                        GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
-                        GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
-                        GraphicsQuality.HIGH -> GraphicsQuality.LOW
-                      }
-                    viewModel.setGraphicsQuality(next)
-                  },
-            ) {
-              Text(
-                "GFX: ${state.graphicsQuality.label}",
-                style = MaterialTheme.typography.labelSmall,
-                color = DenzGold,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-              )
-            }
-
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan.copy(alpha = 0.65f)),
-              modifier =
-                Modifier.testTag("arena_engine_toggle")
-                  .clickable { viewModel.toggleRendererEngine() },
-            ) {
-              Text(
-                state.rendererEngine.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (state.rendererEngine == RendererEngine.THREE_POC) DenzEmerald else DenzNeonCyan,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-              )
-            }
-
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = DenzDeepSpace.copy(alpha = 0.84f),
-              border = BorderStroke(1.dp, DenzCrimson.copy(alpha = 0.85f)),
-              modifier =
-                Modifier.testTag("arena_exit_to_studio")
-                  .clickable { onExitArena() },
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Studio", tint = DenzCrimson, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Studio", style = MaterialTheme.typography.labelSmall, color = DenzTextPrimary)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(act.author, style = MaterialTheme.typography.labelMedium, color = DenzTextPrimary, fontWeight = FontWeight.Bold)
+                Text(act.message, style = MaterialTheme.typography.bodyMedium, color = DenzTextSecondary)
               }
             }
           }
-        }
-
-        // BOTTOM HUD: Left (Virtual Joystick) | Right (Attack & Skill Cluster)
-        Row(
-          modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.Bottom,
-        ) {
-          VirtualJoystick(
-            onMove = { x, y ->
-              controller.setJoystick(x, y)
-              viewModel.handleJoystickInput(x, y)
-            }
-          )
-
-          Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              ArenaActionButton("Elixir", DenzEmerald, Modifier.testTag("btn_use_elixir")) {
-                viewModel.useElixir()
-              }
-              ArenaActionButton("Interact", DenzGold, Modifier.testTag("btn_arena_interact")) {
-                controller.triggerInteract()
-              }
-              ArenaActionButton("Jump", DenzNeonCyan, Modifier.testTag("btn_arena_jump")) {
-                controller.triggerJump()
-              }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-              ArenaActionButton("Nova", DenzNeonCyan, Modifier.testTag("btn_arena_skill")) {
-                controller.triggerSkill()
-              }
-              ArenaActionButton("Defend", DenzElectricPurple, Modifier.testTag("btn_arena_defend")) {
-                controller.triggerDefend()
-              }
-              Surface(
-                shape = CircleShape,
-                color = DenzCrimson.copy(alpha = 0.90f),
-                border = BorderStroke(2.dp, Color.White.copy(alpha = 0.9f)),
-                modifier =
-                  Modifier.size(64.dp)
-                    .testTag("btn_arena_attack")
-                    .clickable { controller.triggerAttack() },
-              ) {
-                Column(
-                  modifier = Modifier.fillMaxSize(),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.Center,
-                ) {
-                  Icon(Icons.Filled.FlashOn, contentDescription = "Serang", tint = Color.White, modifier = Modifier.size(22.dp))
-                  Text("ATTACK", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                }
-              }
-            }
-          }
-        }
         }
       }
     }
@@ -803,53 +456,466 @@ fun BattleArenaScreen(
 }
 
 @Composable
-private fun ArenaActionButton(
-  label: String,
-  accent: Color,
-  modifier: Modifier = Modifier,
-  onClick: () -> Unit,
-) {
-  Surface(
-    shape = CircleShape,
-    color = DenzDeepSpace.copy(alpha = 0.82f),
-    border = BorderStroke(1.5.dp, accent),
-    modifier = modifier.size(50.dp).clickable(onClick = onClick),
-  ) {
-    Box(contentAlignment = Alignment.Center) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = accent,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-      )
-    }
-  }
-}
-
-@Composable
-private fun MetricTile(
-  label: String,
+private fun HeroStatusPill(
+  icon: ImageVector,
+  prefix: String,
   value: String,
   accent: Color,
+  fontSize: TextUnit,
   modifier: Modifier = Modifier,
 ) {
   Surface(
     modifier = modifier,
-    shape = RoundedCornerShape(12.dp),
-    color = DenzDeepSpace.copy(alpha = 0.72f),
-    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+    shape = RoundedCornerShape(9.dp),
+    color = DenzForestGlass,
+    border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.72f)),
   ) {
-    Column(modifier = Modifier.padding(10.dp)) {
-      Text(label, style = MaterialTheme.typography.labelSmall, color = DenzTextMuted, maxLines = 1)
-      Spacer(Modifier.height(2.dp))
-      Text(
-        value,
-        style = MaterialTheme.typography.titleMedium,
-        color = accent,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = accent,
+        modifier = Modifier.size(12.dp),
       )
+      Spacer(Modifier.width(4.dp))
+      Text(
+        text = buildAnnotatedString {
+          withStyle(SpanStyle(color = DenzTextSecondary, fontWeight = FontWeight.SemiBold)) {
+            append(prefix)
+            append(" ")
+          }
+          withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) {
+            append(value)
+          }
+        },
+        fontSize = fontSize,
+        maxLines = 1,
+        softWrap = false,
+      )
+    }
+  }
+}
+
+@Composable
+private fun CharacterSelectorPanel(
+  selected: ArenaCharacterPreset,
+  onSelect: (ArenaCharacterPreset) -> Unit,
+  onCycle: (Int) -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = DenzForestGlass,
+    border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.85f)),
+    modifier = Modifier.fillMaxWidth().testTag("panel_select_character"),
+  ) {
+    Column(modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "PILIH KARAKTER",
+          style = MaterialTheme.typography.titleMedium,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+          color = DenzTextPrimary,
+          maxLines = 1,
+          softWrap = false,
+        )
+        Text(
+          text = "${selected.label.uppercase()} • AKTIF",
+          style = MaterialTheme.typography.labelSmall,
+          fontSize = 10.sp,
+          color = DenzEmerald,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        IconButton(
+          onClick = { onCycle(-1) },
+          modifier = Modifier.testTag("btn_char_prev"),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            contentDescription = "Karakter Sebelumnya",
+            tint = DenzTextSecondary,
+            modifier = Modifier.size(22.dp),
+          )
+        }
+
+        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+          val compactCards = maxWidth < 260.dp
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (compactCards) 4.dp else 7.dp),
+          ) {
+            ArenaCharacterPreset.entries.forEach { preset ->
+              val isActive = preset.isAvailable && preset == selected
+              Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = if (isActive) Color(0xFF162B23) else Color(0xAA0A1411),
+                border = BorderStroke(
+                  width = if (isActive) 1.5.dp else 1.dp,
+                  color = if (isActive) DenzBronzeBright else DenzGlassBorder.copy(alpha = 0.45f),
+                ),
+                modifier =
+                  Modifier.weight(1f)
+                    .height(70.dp)
+                    .testTag("char_card_${preset.name.lowercase()}")
+                    .clickable { onSelect(preset) },
+              ) {
+                Box(
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .background(
+                        if (isActive) {
+                          Brush.verticalGradient(listOf(Color(0x282DE39D), Color(0x000A1411)))
+                        } else {
+                          Brush.verticalGradient(listOf(Color(0x14000000), Color(0x00000000)))
+                        }
+                      )
+                      .padding(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                  if (isActive) {
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.TopEnd)
+                          .size(16.dp)
+                          .clip(CircleShape)
+                          .background(DenzEmerald)
+                          .testTag("char_check_${preset.name.lowercase()}"),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Aktif",
+                        tint = DenzDeepSpace,
+                        modifier = Modifier.size(11.dp),
+                      )
+                    }
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.Center)
+                          .padding(bottom = 12.dp)
+                          .size(26.dp)
+                          .clip(CircleShape)
+                          .background(DenzNavyDark.copy(alpha = 0.85f))
+                          .border(1.dp, DenzGold.copy(alpha = 0.7f), CircleShape),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Text(
+                        text = preset.label.first().toString(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DenzBronzeBright,
+                      )
+                    }
+                  } else {
+                    Column(
+                      modifier = Modifier.align(Alignment.Center).padding(bottom = 12.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Slot Kosong",
+                        tint = DenzTextMuted,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = "Kosong",
+                        fontSize = 7.5.sp,
+                        color = DenzTextMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                      )
+                    }
+                  }
+
+                  Text(
+                    text = preset.label.uppercase(),
+                    fontSize = if (compactCards) 7.5.sp else 8.8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActive) DenzBronzeBright else DenzTextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        IconButton(
+          onClick = { onCycle(+1) },
+          modifier = Modifier.testTag("btn_char_next"),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Karakter Berikutnya",
+            tint = DenzTextSecondary,
+            modifier = Modifier.size(22.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ActiveWeaponPanel(
+  activeWeapon: ArenaWeaponType,
+  onSelectWeapon: (ArenaWeaponType) -> Unit,
+  onCycleWeapon: () -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = DenzForestGlass,
+    border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.85f)),
+    modifier = Modifier.fillMaxWidth().testTag("panel_active_weapon"),
+  ) {
+    Column(modifier = Modifier.padding(12.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "SENJATA AKTIF",
+          style = MaterialTheme.typography.titleMedium,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+          color = DenzTextPrimary,
+          maxLines = 1,
+          softWrap = false,
+        )
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = DenzBronzeDark.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.7f)),
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag("btn_cycle_weapon_panel")
+              .clickable { onCycleWeapon() },
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(Icons.Filled.SwapHoriz, contentDescription = "Ganti Senjata", tint = DenzBronzeBright, modifier = Modifier.size(13.dp))
+            Text(
+              text = "GANTI",
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = DenzBronzeBright,
+              maxLines = 1,
+              softWrap = false,
+            )
+          }
+        }
+      }
+
+      Spacer(Modifier.height(8.dp))
+
+      BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val isCompact = maxWidth < 330.dp
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 8.dp),
+        ) {
+          ArenaWeaponType.entries.forEach { weapon ->
+            val selected = weapon == activeWeapon
+            Surface(
+              shape = RoundedCornerShape(11.dp),
+              color = if (selected) Color(0xFF172C24) else Color(0xAA0A1411),
+              border = BorderStroke(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) DenzBronzeBright else DenzGlassBorder.copy(alpha = 0.5f),
+              ),
+              modifier =
+                Modifier.weight(1f)
+                  .height(50.dp)
+                  .testTag("weapon_card_${weapon.wireId}")
+                  .clickable { onSelectWeapon(weapon) },
+            ) {
+              Box(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.Center,
+                ) {
+                  if (selected) {
+                    Box(
+                      modifier =
+                        Modifier.size(6.dp)
+                          .clip(CircleShape)
+                          .background(DenzEmerald),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                  }
+                  Text(
+                    text = weapon.label.uppercase(),
+                    fontSize = if (isCompact) 9.sp else 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) DenzBronzeBright else DenzTextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HostWorldSummaryCard(
+  state: StudioUiState,
+) {
+  val statusBadgeText =
+    when (state.sessionStatus) {
+      SessionStatus.IDLE -> "STATUS: READY"
+      SessionStatus.ACTIVE -> "STATUS: LIVE"
+      SessionStatus.PAUSED -> "STATUS: PAUSED"
+    }
+  val statusBadgeColor =
+    when (state.sessionStatus) {
+      SessionStatus.IDLE -> DenzEmerald
+      SessionStatus.ACTIVE -> DenzEmerald
+      SessionStatus.PAUSED -> DenzGold
+    }
+  val hostInitial =
+    state.hostPlayer.name
+      .trimStart('@')
+      .firstOrNull()
+      ?.uppercaseChar()
+      ?.toString()
+      ?: "D"
+
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = DenzForestGlass,
+    border = BorderStroke(1.2.dp, DenzGold.copy(alpha = 0.85f)),
+    modifier = Modifier.fillMaxWidth().testTag("card_host_active"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "HOST AKTIF DI DUNIA",
+          style = MaterialTheme.typography.labelSmall,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = DenzGold,
+          maxLines = 1,
+          softWrap = false,
+        )
+        DenzStatusChip(
+          text = statusBadgeText,
+          color = statusBadgeColor,
+          modifier = Modifier.testTag("badge_host_status"),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Clean neutral dark profile circle with gold/emerald border & letter initial
+        Box(
+          modifier =
+            Modifier.size(58.dp)
+              .clip(CircleShape)
+              .background(
+                Brush.radialGradient(listOf(Color(0xFF192B24), Color(0xFF0A1411)))
+              )
+              .border(1.5.dp, DenzBronzeBright, CircleShape)
+              .border(3.dp, DenzEmerald.copy(alpha = 0.25f), CircleShape)
+              .testTag("host_avatar_initial"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = hostInitial,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = DenzBronzeBright,
+          )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = state.hostPlayer.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = DenzTextPrimary,
+            maxLines = 1,
+            softWrap = false,
+          )
+          Text(
+            text = "Lv ${state.hostPlayer.level} • XP ${state.hostPlayer.xp}",
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 12.sp,
+            color = DenzBronzeBright,
+            maxLines = 1,
+            softWrap = false,
+          )
+          Spacer(Modifier.height(5.dp))
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            LinearProgressIndicator(
+              progress = { state.hostPlayer.hp.toFloat() / state.hostPlayer.maxHp },
+              color = DenzEmerald,
+              trackColor = DenzDeepSpace,
+              modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(4.dp)),
+            )
+            Text(
+              text = "HP ${state.hostPlayer.hp}/${state.hostPlayer.maxHp}",
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 9.5.sp,
+              color = DenzTextSecondary,
+              maxLines = 1,
+              softWrap = false,
+            )
+          }
+          Spacer(Modifier.height(4.dp))
+          Text(
+            text = "Pos: (${"%.1f".format(state.hostPlayer.x)}, ${"%.1f".format(state.hostPlayer.z)}) • ${state.selectedCharacter.label} / ${state.arenaWeapon.label}",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            color = DenzTextMuted,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
     }
   }
 }

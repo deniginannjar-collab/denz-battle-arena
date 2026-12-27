@@ -55,6 +55,25 @@ enum class ArenaWeaponType(val wireId: String, val label: String) {
   }
 }
 
+enum class ArenaCharacterPreset(
+  val label: String,
+  val roleTag: String,
+  val gender: CharacterGender,
+  val armorStyle: String,
+  val accentHex: String,
+  val isAvailable: Boolean = false,
+) {
+  SOLDIER("Soldier", "Tactical Ops", CharacterGender.MALE, "Tactical Forest", "#2DE39D", isAvailable = true),
+  EXPLORER("Explorer", "Slot Kosong", CharacterGender.FEMALE, "Ranger Khaki", "#D6A962", isAvailable = false),
+  SCOUT("Scout", "Slot Kosong", CharacterGender.MALE, "Canopy Recon", "#38BDF8", isAvailable = false),
+  MEDIC("Medic", "Slot Kosong", CharacterGender.FEMALE, "Medic Tactical", "#F472B6", isAvailable = false);
+
+  companion object {
+    fun fromName(raw: String?): ArenaCharacterPreset? =
+      entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+  }
+}
+
 enum class WorldRegion(
   val title: String,
   val subtitle: String,
@@ -75,9 +94,9 @@ enum class CharacterGender(val label: String) {
 data class CharacterAppearance(
   val gender: CharacterGender = CharacterGender.MALE,
   val hairStyle: String = "Cyber Spike",
-  val armorStyle: String = "Aegis Navy",
-  val weaponType: String = "Neon Blade",
-  val accentHex: String = "#00E5FF",
+  val armorStyle: String = "Tactical Forest",
+  val weaponType: String = "Pistol",
+  val accentHex: String = "#2DE39D",
 )
 
 enum class PlayerConnectionState(val label: String) {
@@ -203,6 +222,7 @@ data class ArenaWorldSummary(
   val chestOpenedCount: Int = 0,
   val portalActive: Boolean = false,
   val checkpointReached: Boolean = false,
+  val playerSabotaged: Boolean = false,
   val nearbyTargetLabel: String = "Jelajahi Mystic Forest",
 )
 
@@ -221,6 +241,7 @@ data class StudioUiState(
   val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
   val rendererEngine: RendererEngine = RendererEngine.LEGACY,
   val arenaWeapon: ArenaWeaponType = ArenaWeaponType.PISTOL,
+  val selectedCharacter: ArenaCharacterPreset = ArenaCharacterPreset.SOLDIER,
   val audioVolume: Float = 0.65f,
   val audioMuted: Boolean = false,
   val hostPlayer: PlayerEntity =

@@ -151,10 +151,12 @@ function createTestRuneCrystalGlbBuffer() {
 }
 
 function findRightHandBone(root, collectedBones) {
+  const directBone = root.getObjectByName('mixamorig:RightHand') || root.getObjectByName('RightHand');
+  if (directBone) return directBone;
   const exactCandidates = [
+    'mixamorig:RightHand',
     'RightHand',
     'mixamorigRightHand',
-    'mixamorig:RightHand',
     'Hand_R',
     'hand_r',
     'Bip01_R_Hand',
@@ -167,6 +169,13 @@ function findRightHandBone(root, collectedBones) {
   return collectedBones.find(
     (b) => /right.?hand|hand.?_?r$/i.test(b.name) && !fingerKeywords.test(b.name)
   ) || null;
+}
+
+function resolveRightHandFormat(boneName) {
+  if (!boneName) return 'NONE';
+  if (boneName === 'mixamorig:RightHand' || /^mixamorig/i.test(boneName)) return 'MIXAMO';
+  if (boneName === 'RightHand') return 'AVATURN';
+  return 'GENERIC';
 }
 
 function collectHeroBones(root) {
@@ -213,18 +222,29 @@ const state = {
   activeAnimIndex: -1,
   proceduralMotionActive: false,
   rightHandBoneName: null,
+  rightHandBoneFormat: null,
   socketMode: null,
   socketReady: false,
   weaponType: 'pistol',
   weaponVisible: true,
   muzzleFlashTimer: 0,
   recoilAmount: 0,
+  spectatorReady: false,
+  spectatorClip: null,
+  celebrationActive: false,
+  celebrationTimer: 0,
   player: {
     x: 0,
     y: 0,
     z: 4.5,
     vy: 0,
     yaw: Math.PI,
+    hp: 120,
+    maxHp: 120,
+    isDead: false,
+    sabotageTimer: 0,
+    ariseTimer: 0,
+    emoteTimer: 0,
     attackTimer: 0,
     skillTimer: 0,
     defendTimer: 0,
@@ -234,6 +254,21 @@ const state = {
   },
   monster: { x: 4.5, z: -3.5, hp: 180, hitFlash: 0, alive: true },
   bossActive: false
+};
+
+const ANIMATION_EVENT_MAP = {
+  IDLE: { clip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.22 },
+  WALK: { clip: 'Walking', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
+  RUN: { clip: 'Running', loop: 'LoopRepeat', timeScale: 1.15, fade: 0.18 },
+  ATTACK: { clip: 'Attack', loop: 'LoopOnce', timeScale: 1.6, fade: 0.15 },
+  SKILL: { clip: 'Skill_03', loop: 'LoopOnce', timeScale: 1.0, fade: 0.15 },
+  UNARMED_ATTACK: { clip: 'Boxing_Practice', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
+  EMOTE: { clip: 'Boxing_Practice', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
+  LOW_HP: { clip: 'Unsteady_Walk', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.20 },
+  SABOTAGE: { clip: 'Unsteady_Walk', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.20 },
+  DEAD: { clip: 'Dead', loop: 'LoopOnce', clampWhenFinished: true, timeScale: 1.0, fade: 0.15 },
+  ARISE: { clip: 'Arise', loop: 'LoopOnce', autoReturnTo: 'Idle', timeScale: 1.0, fade: 0.15 },
+  CELEBRATION: { clip: 'Brag_n_Claps_Clean', loop: 'LoopRepeat', model: 'avatar_brag_claps.glb' },
 };
 
 let renderer = null;
@@ -246,6 +281,9 @@ let heroMixer = null;
 const heroActions = new Map();
 const heroActionList = [];
 let activeHeroAction = null;
+let spectatorGroup = null;
+let spectatorMixer = null;
+let spectatorAction = null;
 let weaponSocketRight = null;
 let weaponPivot = null;
 const weaponMeshes = new Map();
@@ -505,11 +543,22 @@ function buildFirearmRack(socketGroup) {
   socketGroup.add(weaponPivot);
 }
 
+const avaturnHandBasisMatrix = new THREE.Matrix4().makeBasis(
+  new THREE.Vector3(0, -1, 0),
+  new THREE.Vector3(0, 0, -1),
+  new THREE.Vector3(1, 0, 0)
+);
+
 function applyWeaponSocketTransform() {
   if (!weaponSocketRight) return;
   if (state.socketMode === 'BONE_RIGHT_HAND') {
-    weaponBasePos.set(0.005, 0.068, 0.002);
-    weaponBaseRot.set(Math.PI + 0.25, 0.0, 0.0);
+    if (state.rightHandBoneFormat === 'AVATURN') {
+      weaponBasePos.set(0.005, 0.058, 0.004);
+      weaponBaseRot.setFromRotationMatrix(avaturnHandBasisMatrix);
+    } else {
+      weaponBasePos.set(0.005, 0.068, 0.002);
+      weaponBaseRot.set(Math.PI + 0.25, 0.0, 0.0);
+    }
   } else {
     weaponBasePos.set(-0.34, 0.92, 0.18);
     weaponBaseRot.set(0.05, 0.0, 0.0);
@@ -542,6 +591,7 @@ function setWeapon(type) {
       weaponType: state.weaponType,
       visible: state.weaponVisible,
       bone: state.rightHandBoneName,
+      boneFormat: state.rightHandBoneFormat,
     });
   }
   return getWeaponInfo();
@@ -567,6 +617,8 @@ function getWeaponInfo() {
     weaponType: state.weaponType,
     visible: state.weaponVisible,
     boneName: state.rightHandBoneName,
+    boneFormat: state.rightHandBoneFormat,
+    supportedBoneFormats: ['mixamorig:RightHand', 'RightHand'],
     socketMode: state.socketMode,
     supportedTypes: VALID_WEAPON_TYPES.slice(),
   };
@@ -585,6 +637,67 @@ function triggerMuzzleFlashAndRecoil() {
   }
 }
 
+function triggerAriseSequence(durationOverride = null) {
+  state.player.isDead = false;
+  const ariseKey = findAnimKeyByKeywords(['arise', 'stand_up', 'spawn']);
+  if (ariseKey) {
+    const clipEntry = heroActionList.find((a) => a.name === ariseKey);
+    const clipDur = durationOverride || (clipEntry && clipEntry.duration ? clipEntry.duration : 1.83);
+    state.player.ariseTimer = clipDur;
+    playHeroAnimation(ariseKey, 0.15, true, 1.0);
+    return ariseKey;
+  }
+  return null;
+}
+
+function triggerDeadSequence() {
+  state.player.isDead = true;
+  state.player.attackTimer = 0;
+  state.player.skillTimer = 0;
+  state.player.emoteTimer = 0;
+  state.player.defendTimer = 0;
+  state.player.ariseTimer = 0;
+  const deadKey = findAnimKeyByKeywords(['dead', 'death', 'die', 'ko']);
+  if (deadKey) {
+    playHeroAnimation(deadKey, 0.15, true, 1.0);
+  }
+  return deadKey;
+}
+
+function triggerEmoteSequence(durationSec = 2.6) {
+  if (state.player.isDead) return null;
+  state.player.emoteTimer = Math.max(0.8, Number(durationSec) || 2.6);
+  const emoteKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'emote', 'clap', 'brag']);
+  if (emoteKey) {
+    playHeroAnimation(emoteKey, 0.18, false, 1.0);
+  }
+  return emoteKey;
+}
+
+function triggerSabotageState(durationSec = 6.0) {
+  if (state.player.isDead) return null;
+  state.player.sabotageTimer = Math.max(state.player.sabotageTimer, Number(durationSec) || 6.0);
+  const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
+  if (unsteadyKey) {
+    playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
+  }
+  return unsteadyKey;
+}
+
+function triggerWinnerCelebration(durationSec = 6.0) {
+  state.celebrationActive = true;
+  state.celebrationTimer = Math.max(2.0, Number(durationSec) || 6.0);
+  if (spectatorAction) {
+    spectatorAction.setEffectiveTimeScale(1.15);
+    spectatorAction.play();
+  }
+  return {
+    spectatorReady: state.spectatorReady,
+    clip: state.spectatorClip,
+    duration: state.celebrationTimer,
+  };
+}
+
 function handleGameEvent(eventName, payload) {
   const evt = String(eventName || '').trim().toUpperCase();
   if (evt === 'UNARMED' || evt === 'SAFE_ZONE' || evt === 'HIDE_WEAPON') {
@@ -599,10 +712,29 @@ function handleGameEvent(eventName, payload) {
   if (evt === 'SWITCH_WEAPON' && payload && payload.weaponType) {
     return setWeapon(payload.weaponType);
   }
+  if (evt === 'SABOTAGE' || evt === 'LOW_HP' || evt === 'INJURED') {
+    return { animation: triggerSabotageState(payload && payload.duration ? payload.duration : 6.0) };
+  }
+  if (evt === 'EMOTE' || evt === 'BOXING' || evt === 'BOXING_PRACTICE') {
+    return { animation: triggerEmoteSequence(payload && payload.duration ? payload.duration : 2.6) };
+  }
+  if (evt === 'SPECIAL_SKILL' || evt === 'GIFT_ATTACK') {
+    window.DenzArena.triggerSkill();
+    return { animation: state.activeAnimName };
+  }
+  if (evt === 'WINNER_CELEBRATION' || evt === 'VICTORY' || evt === 'SPECTATOR_CHEER') {
+    return triggerWinnerCelebration(payload && payload.duration ? payload.duration : 6.0);
+  }
+  if (evt === 'PLAYER_DEAD' || evt === 'DEAD' || evt === 'KO') {
+    return { animation: triggerDeadSequence() };
+  }
+  if (evt === 'ARISE' || evt === 'RESPAWN' || evt === 'REVIVE') {
+    return { animation: triggerAriseSequence() };
+  }
   return getWeaponInfo();
 }
 
-function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false) {
+function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeScale = 1.0) {
   if (!heroMixer || !heroActions.size) return null;
 
   let clipKey = null;
@@ -615,11 +747,24 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false) {
     );
   }
 
-  if (!clipKey || state.activeAnimName === clipKey) return state.activeAnimName;
+  const targetScale = Math.max(0.1, Number(timeScale) || 1.0);
+  if (!clipKey) return state.activeAnimName;
+
   const nextAction = heroActions.get(clipKey);
   if (!nextAction) return null;
 
+  if (state.activeAnimName === clipKey && activeHeroAction === nextAction) {
+    nextAction.setEffectiveTimeScale(targetScale);
+    return state.activeAnimName;
+  }
+
+  const smoothFade = Math.max(0.15, Math.min(0.25, Number(fadeSec) || 0.2));
   nextAction.reset();
+  nextAction.enabled = true;
+  nextAction.paused = false;
+  nextAction.setEffectiveWeight(1);
+  nextAction.setEffectiveTimeScale(targetScale);
+
   if (loopOnce) {
     nextAction.setLoop(THREE.LoopOnce, 1);
     nextAction.clampWhenFinished = true;
@@ -627,10 +772,14 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false) {
     nextAction.setLoop(THREE.LoopRepeat, Infinity);
     nextAction.clampWhenFinished = false;
   }
-  nextAction.fadeIn(fadeSec).play();
+
+  nextAction.play();
   if (activeHeroAction && activeHeroAction !== nextAction) {
-    activeHeroAction.fadeOut(fadeSec);
+    activeHeroAction.crossFadeTo(nextAction, smoothFade, false);
+  } else {
+    nextAction.fadeIn(smoothFade);
   }
+
   activeHeroAction = nextAction;
   state.activeAnimName = clipKey;
   state.activeAnimIndex = heroActionList.findIndex((a) => a.name === clipKey);
@@ -827,6 +976,16 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
 
   heroMixer = new THREE.AnimationMixer(heroRoot);
+  heroMixer.addEventListener('finished', (event) => {
+    const finishedName = event?.action?.getClip?.()?.name || '';
+    if (finishedName.toLowerCase() === 'arise') {
+      state.player.ariseTimer = 0;
+      if (!state.player.isDead) {
+        const idleKey = findAnimKeyByKeywords(['idle']) || resolveDefaultIdleAnimationName();
+        if (idleKey) playHeroAnimation(idleKey, 0.2, false, 1.0);
+      }
+    }
+  });
   heroActions.clear();
   heroActionList.length = 0;
   state.heroAnimations = [];
@@ -837,8 +996,11 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
 
   if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
     registerHeroAnimationClips(gltf.animations, sourceUrl);
-    const defaultName = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
-    if (defaultName) playHeroAnimation(defaultName, 0.1, false);
+    const spawnClip = triggerAriseSequence();
+    if (!spawnClip) {
+      const defaultName = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
+      if (defaultName) playHeroAnimation(defaultName, 0.2, false, 1.0);
+    }
     console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
   } else if (bones.length === 0) {
     state.proceduralMotionActive = true;
@@ -856,12 +1018,14 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
     weaponSocketRight.scale.setScalar(invScale);
     rightHandBone.add(weaponSocketRight);
     state.rightHandBoneName = rightHandBone.name;
+    state.rightHandBoneFormat = resolveRightHandFormat(rightHandBone.name);
     state.socketMode = 'BONE_RIGHT_HAND';
     state.socketReady = true;
-    console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> bone "${rightHandBone.name}"`);
+    console.log(`[DenzThreePOC][WeaponSocket] Attached "weaponSocketRight" -> bone "${rightHandBone.name}" (${state.rightHandBoneFormat})`);
   } else {
     heroMotionGroup.add(weaponSocketRight);
     state.rightHandBoneName = 'RightHand_StaticAnchor';
+    state.rightHandBoneFormat = 'STATIC';
     state.socketMode = 'STATIC_ANCHOR';
     state.socketReady = true;
   }
@@ -1059,6 +1223,63 @@ try {
     );
   }
 
+  async function loadSpectatorCelebrationAvatar() {
+    const celebSource = HERO_ANIM_CLIP_SOURCES[0];
+    if (!celebSource) return;
+    const found = await fetchFirstAvailableBuffer(celebSource.urls, 'avatar_brag_claps');
+    if (!found) return;
+    loader.parse(
+      found.buffer,
+      '',
+      (gltf) => {
+        if (!gltf || !gltf.scene) return;
+        if (spectatorGroup) scene.remove(spectatorGroup);
+        spectatorGroup = new THREE.Group();
+        spectatorGroup.name = 'SpectatorCelebrationGroup';
+
+        const model = gltf.scene;
+        model.name = 'AvatarBragClapsSpectator';
+        model.traverse((child) => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+            child.frustumCulled = false;
+          }
+        });
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const sz = new THREE.Vector3();
+        box.getSize(sz);
+        if (sz.y > 0.01) {
+          model.scale.multiplyScalar(1.76 / sz.y);
+        }
+        model.updateMatrixWorld(true);
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        model.position.y -= scaledBox.min.y;
+
+        spectatorGroup.add(model);
+        spectatorGroup.position.set(-5.0, 0, -4.6);
+        spectatorGroup.lookAt(0, 0, 0);
+        scene.add(spectatorGroup);
+
+        spectatorMixer = new THREE.AnimationMixer(model);
+        const clips = Array.isArray(gltf.animations) ? gltf.animations : [];
+        const clapClip = clips.find((c) => c.name === 'Brag_n_Claps_Clean') || clips[0] || null;
+        if (clapClip) {
+          spectatorAction = spectatorMixer.clipAction(clapClip);
+          spectatorAction.setLoop(THREE.LoopRepeat, Infinity);
+          spectatorAction.play();
+          state.spectatorClip = clapClip.name;
+        }
+        state.spectatorReady = true;
+        console.log(`[DenzThreePOC][Spectator] Loaded avatar_brag_claps.glb -> clip "${state.spectatorClip}"`);
+      },
+      (err) => {
+        console.warn('[DenzThreePOC][Spectator] Gagal parse avatar_brag_claps.glb:', err);
+      }
+    );
+  }
+
   (async () => {
     const startTs = performance.now();
     const found = await fetchFirstAvailableHeroGlb();
@@ -1071,6 +1292,7 @@ try {
       return;
     }
     parseHeroCandidate(found, startTs);
+    loadSpectatorCelebrationAvatar();
   })();
 
   let activePointer = null;
@@ -1110,6 +1332,7 @@ try {
         hasRig: state.heroHasRig,
         bonesCount: state.heroBones.length,
         rightHandBone: state.rightHandBoneName,
+        rightHandBoneFormat: state.rightHandBoneFormat,
         socketMode: state.socketMode,
         socketReady: state.socketReady,
         weaponType: state.weaponType,
@@ -1118,6 +1341,9 @@ try {
         activeAnimation: state.activeAnimName,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
+        spectatorReady: state.spectatorReady,
+        spectatorClip: state.spectatorClip,
+        celebrationActive: state.celebrationActive,
       };
     },
     getHeroRigInfo() {
@@ -1129,15 +1355,23 @@ try {
         meshes: state.heroMeshes,
         bones: state.heroBones,
         rightHandBone: state.rightHandBoneName,
+        rightHandBoneFormat: state.rightHandBoneFormat,
         socketMode: state.socketMode,
         weaponSocketName: weaponSocketRight ? weaponSocketRight.name : null,
         weaponType: state.weaponType,
         weaponVisible: state.weaponVisible,
         animations: state.heroAnimations,
+        animationMapping: ANIMATION_EVENT_MAP,
         activeAnimation: state.activeAnimName,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
+        spectatorReady: state.spectatorReady,
+        spectatorClip: state.spectatorClip,
+        celebrationActive: state.celebrationActive,
       };
+    },
+    getAnimationMapping() {
+      return { ...ANIMATION_EVENT_MAP };
     },
     setWeapon(type) {
       return setWeapon(type);
@@ -1160,18 +1394,37 @@ try {
     onGameEvent(eventName, payload) {
       return handleGameEvent(eventName, payload);
     },
-    playAnimation(name, loopOnce = false) {
-      playHeroAnimation(name, 0.15, !!loopOnce);
+    triggerEmote(durationSec = 2.6) {
+      return triggerEmoteSequence(durationSec);
+    },
+    triggerSabotage(durationSec = 6.0) {
+      return triggerSabotageState(durationSec);
+    },
+    triggerWinnerCelebration(durationSec = 6.0) {
+      return triggerWinnerCelebration(durationSec);
+    },
+    triggerDead() {
+      return triggerDeadSequence();
+    },
+    triggerRevive() {
+      return triggerAriseSequence();
+    },
+    playAnimation(name, loopOnce = false, timeScale = 1.0) {
+      playHeroAnimation(name, 0.2, !!loopOnce, Number(timeScale) || 1.0);
       return state.activeAnimName;
     },
-    playAnimationByIndex(index, loopOnce = false) {
-      playHeroAnimation(Number(index), 0.15, !!loopOnce);
+    playAnimationByIndex(index, loopOnce = false, timeScale = 1.0) {
+      playHeroAnimation(Number(index), 0.2, !!loopOnce, Number(timeScale) || 1.0);
       return state.activeAnimName;
     },
     nextAnimation() {
       if (!heroActionList.length) return null;
       const nextIdx = (state.activeAnimIndex + 1) % heroActionList.length;
-      playHeroAnimation(nextIdx, 0.2, false);
+      const clipName = heroActionList[nextIdx]?.name || '';
+      const isRun = clipName.toLowerCase() === 'running';
+      const isAtk = clipName.toLowerCase() === 'attack';
+      const scale = isAtk ? 1.6 : (isRun ? 1.15 : 1.0);
+      playHeroAnimation(nextIdx, 0.2, false, scale);
       return state.activeAnimName;
     },
     setJoystick(x, y) {
@@ -1191,18 +1444,26 @@ try {
     setPlayerConfig() {},
     setRemotePlayers() {},
     triggerJump() {
+      if (state.player.isDead) return;
       if (state.player.y <= 0.05) {
         state.player.vy = 7.4;
-        const jumpKey = findAnimKeyByKeywords(['jump', 'leap', 'hop']);
-        if (jumpKey) playHeroAnimation(jumpKey, 0.12, true);
+        const jumpKey = findAnimKeyByKeywords(['jump', 'leap', 'hop', 'running']);
+        if (jumpKey) playHeroAnimation(jumpKey, 0.15, true, 1.15);
       }
     },
     triggerAttack() {
-      state.player.attackTimer = 0.45;
-      const atkKey = findAnimKeyByKeywords(['attack', 'slash', 'swing', 'punch', 'hit', 'strike']);
-      if (atkKey) playHeroAnimation(atkKey, 0.1, true);
-      triggerMuzzleFlashAndRecoil();
-      const range = !state.weaponVisible
+      if (state.player.isDead) return;
+      state.player.attackTimer = 0.65;
+      const isArmed = state.weaponVisible && state.weaponType !== 'none';
+      if (isArmed) {
+        const atkKey = findAnimKeyByKeywords(['attack', 'slash', 'swing', 'punch', 'hit', 'strike']);
+        if (atkKey) playHeroAnimation(atkKey, 0.15, true, 1.6);
+        triggerMuzzleFlashAndRecoil();
+      } else {
+        const unarmedAtkKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'punch', 'attack']);
+        if (unarmedAtkKey) playHeroAnimation(unarmedAtkKey, 0.18, false, 1.0);
+      }
+      const range = !isArmed
         ? 5.5
         : (state.weaponType === 'rifle' ? 12.0 : (state.weaponType === 'pistol' ? 9.0 : 7.5));
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
@@ -1214,17 +1475,19 @@ try {
       }
     },
     triggerSkill() {
-      state.player.skillTimer = 0.65;
-      const skillKey = findAnimKeyByKeywords(['skill', 'nova', 'special', 'attack', 'slash']);
-      if (skillKey) playHeroAnimation(skillKey, 0.1, true);
+      if (state.player.isDead) return;
+      state.player.skillTimer = 0.85;
+      const skillKey = findAnimKeyByKeywords(['skill_03', 'skill', 'nova', 'special', 'attack']);
+      if (skillKey) playHeroAnimation(skillKey, 0.15, true, 1.0);
       triggerMuzzleFlashAndRecoil();
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
       notifyHost('SKILL_NOVA', { hitMonster: d < 10.5, weaponType: state.weaponType });
     },
     triggerDefend() {
-      state.player.defendTimer = 1.0;
-      const defKey = findAnimKeyByKeywords(['defend', 'block', 'shield', 'guard']);
-      if (defKey) playHeroAnimation(defKey, 0.12, false);
+      if (state.player.isDead) return;
+      state.player.defendTimer = 1.2;
+      const defKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'defend', 'block', 'shield', 'guard']);
+      if (defKey) playHeroAnimation(defKey, 0.18, false, 1.0);
     },
     triggerInteract() {
       notifyHost('EXPLORE_RUINS', { x: state.player.x, z: state.player.z });
@@ -1235,13 +1498,36 @@ try {
         if (typeof w.monsterHp === 'number') state.monster.hp = w.monsterHp;
         if (typeof w.bossActive === 'boolean') {
           const bossJustActivated = !state.bossActive && w.bossActive;
+          const bossJustDefeated = state.bossActive && !w.bossActive && typeof w.bossHp === 'number' && w.bossHp <= 0;
           state.bossActive = w.bossActive;
           if (bossJustActivated && state.weaponType === 'none') {
             handleGameEvent('BOSS_SPAWN');
           }
+          if (bossJustDefeated) {
+            triggerWinnerCelebration(6.0);
+          }
         }
         if (typeof w.weaponType === 'string') {
           setWeapon(w.weaponType);
+        }
+        if (typeof w.maxHp === 'number' && w.maxHp > 0) {
+          state.player.maxHp = w.maxHp;
+        }
+        if (typeof w.hp === 'number') {
+          const prevHp = state.player.hp;
+          state.player.hp = w.hp;
+          if (w.hp <= 0 && !state.player.isDead) {
+            triggerDeadSequence();
+          } else if (prevHp <= 0 && w.hp > 0 && state.player.isDead) {
+            triggerAriseSequence();
+          }
+        }
+        if (typeof w.isSabotaged === 'boolean') {
+          if (w.isSabotaged) {
+            triggerSabotageState(5.0);
+          } else {
+            state.player.sabotageTimer = 0;
+          }
         }
       } catch (e) {}
     }
@@ -1256,7 +1542,8 @@ try {
     tick++;
 
     const p = state.player;
-    const mag = Math.min(1, Math.hypot(state.joyX, state.joyY));
+    const isImpaired = p.sabotageTimer > 0 || (p.maxHp > 0 && (p.hp / p.maxHp) < 0.25);
+    const mag = p.isDead ? 0 : Math.min(1, Math.hypot(state.joyX, state.joyY));
     if (mag > 0.04) {
       const nx = state.joyX / Math.max(1, Math.hypot(state.joyX, state.joyY));
       const ny = state.joyY / Math.max(1, Math.hypot(state.joyX, state.joyY));
@@ -1264,7 +1551,7 @@ try {
       const fwdZ = Math.cos(state.camYaw);
       const rightX = -Math.cos(state.camYaw);
       const rightZ = Math.sin(state.camYaw);
-      const speed = 5.5 * mag;
+      const speed = (isImpaired ? 3.2 : 5.5) * mag;
       const vx = (fwdX * ny + rightX * nx) * speed * dt;
       const vz = (fwdZ * ny + rightZ * nx) * speed * dt;
       p.x = Math.max(-25, Math.min(25, p.x + vx));
@@ -1273,8 +1560,23 @@ try {
     }
 
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
+    if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
     if (p.defendTimer > 0) p.defendTimer = Math.max(0, p.defendTimer - dt);
+    if (p.emoteTimer > 0) p.emoteTimer = Math.max(0, p.emoteTimer - dt);
+    if (p.ariseTimer > 0) p.ariseTimer = Math.max(0, p.ariseTimer - dt);
+    if (p.sabotageTimer > 0) p.sabotageTimer = Math.max(0, p.sabotageTimer - dt);
     if (p.landSquashTimer > 0) p.landSquashTimer = Math.max(0, p.landSquashTimer - dt);
+
+    if (state.celebrationTimer > 0) {
+      state.celebrationTimer = Math.max(0, state.celebrationTimer - dt);
+      if (state.celebrationTimer <= 0) {
+        state.celebrationActive = false;
+        if (spectatorAction) spectatorAction.setEffectiveTimeScale(1.0);
+      }
+    }
+    if (spectatorMixer) {
+      spectatorMixer.update(dt);
+    }
 
     if (p.y > 0 || p.vy > 0) {
       p.wasAirborne = true;
@@ -1294,16 +1596,25 @@ try {
     playerGroup.rotation.y = p.yaw;
 
     if (heroMixer) {
-      if (p.y <= 0.05 && p.attackTimer <= 0 && p.defendTimer <= 0) {
-        if (mag > 0.6) {
-          const runKey = findAnimKeyByKeywords(['run', 'sprint', 'jog']);
-          if (runKey) playHeroAnimation(runKey, 0.18, false);
+      if (p.isDead) {
+        const deadKey = findAnimKeyByKeywords(['dead', 'death', 'die']);
+        if (deadKey) playHeroAnimation(deadKey, 0.15, true, 1.0);
+      } else if (p.y <= 0.05 && p.ariseTimer <= 0 && p.attackTimer <= 0 && p.skillTimer <= 0 && p.emoteTimer <= 0 && p.defendTimer <= 0) {
+        if (isImpaired) {
+          const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
+          if (unsteadyKey) playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
+        } else if (mag > 0.6) {
+          const runKey = findAnimKeyByKeywords(['running', 'run', 'sprint', 'jog']);
+          if (runKey) playHeroAnimation(runKey, 0.18, false, 1.15);
         } else if (mag > 0.04) {
-          const walkKey = findAnimKeyByKeywords(['walk', 'stride', 'move']);
-          if (walkKey) playHeroAnimation(walkKey, 0.18, false);
+          const walkKey = findAnimKeyByKeywords(['walking', 'walk', 'stride', 'move']);
+          if (walkKey) playHeroAnimation(walkKey, 0.18, false, 1.0);
+        } else if (!state.weaponVisible || state.weaponType === 'none') {
+          const unarmedKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'idle']);
+          if (unarmedKey) playHeroAnimation(unarmedKey, 0.20, false, 1.0);
         } else {
           const defaultIdle = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
-          if (defaultIdle) playHeroAnimation(defaultIdle, 0.22, false);
+          if (defaultIdle) playHeroAnimation(defaultIdle, 0.22, false, 1.0);
         }
       }
       heroMixer.update(dt);
@@ -1407,9 +1718,8 @@ try {
     }
 
     if (p.skillTimer > 0) {
-      p.skillTimer = Math.max(0, p.skillTimer - dt);
       novaRing.visible = true;
-      const sc = 1 + (1 - p.skillTimer / 0.65) * 6.5;
+      const sc = 1 + (1 - p.skillTimer / 0.85) * 6.5;
       novaRing.scale.set(sc, sc, 1);
       novaRing.position.set(p.x, p.y + 0.15, p.z);
     } else {

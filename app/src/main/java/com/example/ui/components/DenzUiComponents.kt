@@ -5,7 +5,6 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,20 +25,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,8 +94,8 @@ fun DenzGlassCard(
   Surface(
     modifier = modifier,
     shape = RoundedCornerShape(16.dp),
-    color = DenzNavySurface.copy(alpha = 0.86f),
-    border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
+    color = DenzNavySurface.copy(alpha = 0.82f),
+    border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f)),
     tonalElevation = 4.dp,
   ) {
     Column(modifier = Modifier.padding(14.dp), content = content)
@@ -123,8 +120,8 @@ fun DenzStatusChip(
       style = MaterialTheme.typography.labelSmall,
       fontWeight = FontWeight.Bold,
       maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+      softWrap = false,
+      modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
     )
   }
 }
@@ -145,6 +142,7 @@ fun StudioMenu.icon(): ImageVector =
 fun DenzBrandHeader(
   state: StudioUiState,
   onSwitchWorkspace: (WorkspaceMode) -> Unit,
+  onOpenToolsMenu: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -152,86 +150,128 @@ fun DenzBrandHeader(
     color = DenzNavyDark.copy(alpha = 0.94f),
     border = BorderStroke(1.dp, DenzGlassBorder.copy(alpha = 0.55f)),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
+    androidx.compose.foundation.layout.BoxWithConstraints(
+      modifier = Modifier.fillMaxWidth(),
     ) {
+      val isCompactWidth = maxWidth < 400.dp
       Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = if (isCompactWidth) 8.dp else 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.weight(1f),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Box(
-          modifier =
-            Modifier.size(38.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(
-                Brush.linearGradient(listOf(DenzNeonCyan, DenzElectricPurple))
-              ),
-          contentAlignment = Alignment.Center,
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.weight(1f),
         ) {
-          Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = "DENZ LIVE STUDIO",
-            tint = DenzDeepSpace,
-            modifier = Modifier.size(24.dp),
-          )
-        }
-        Spacer(Modifier.width(10.dp))
-        Column {
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          StudioCompassBadge(modifier = Modifier.size(if (isCompactWidth) 26.dp else 32.dp))
+          Spacer(Modifier.width(if (isCompactWidth) 6.dp else 8.dp))
+          Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "DENZ",
-              style = MaterialTheme.typography.titleLarge,
-              color = DenzNeonCyan,
-              fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-              text = "LIVE STUDIO",
-              style = MaterialTheme.typography.titleLarge,
+              text = "DENZ LIVE STUDIO",
+              style = MaterialTheme.typography.titleMedium,
+              fontSize = if (isCompactWidth) 13.sp else 15.sp,
+              letterSpacing = 0.sp,
               color = DenzTextPrimary,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              softWrap = false,
+            )
+            Text(
+              text = "DENZ BATTLE ARENA • MYSTIC FOREST",
+              fontFamily = com.example.ui.theme.SpaceGroteskFontFamily,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (isCompactWidth) 6.8.sp else 8.2.sp,
+              lineHeight = if (isCompactWidth) 9.sp else 11.sp,
+              letterSpacing = 0.sp,
+              color = DenzGold,
+              maxLines = 1,
+              softWrap = false,
             )
           }
-          Text(
-            text = "DENZ BATTLE ARENA • MYSTIC FOREST",
-            style = MaterialTheme.typography.labelSmall,
-            color = DenzGold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
         }
-      }
 
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        if (state.simulationRunning) {
-          DenzStatusChip(text = "SIMULATION", color = DenzEmerald)
-        }
-        val nextMode =
-          if (state.workspaceMode == WorkspaceMode.HOST_STUDIO) WorkspaceMode.PLAYER_PORTAL
-          else WorkspaceMode.HOST_STUDIO
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = DenzNavyElevated,
-          border = BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.65f)),
-          modifier =
-            Modifier.testTag("toggle_workspace_mode")
-              .clickable { onSwitchWorkspace(nextMode) },
+        Spacer(Modifier.width(4.dp))
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 3.dp else 6.dp),
         ) {
-          Text(
-            text =
-              if (state.workspaceMode == WorkspaceMode.HOST_STUDIO) "Player Web"
-              else "Host Studio",
-            style = MaterialTheme.typography.labelMedium,
-            color = DenzNeonCyan,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-          )
+          val nextMode =
+            if (state.workspaceMode == WorkspaceMode.HOST_STUDIO) WorkspaceMode.PLAYER_PORTAL
+            else WorkspaceMode.HOST_STUDIO
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = DenzNavyElevated.copy(alpha = 0.9f),
+            border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.8f)),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("toggle_workspace_mode")
+                .clickable { onSwitchWorkspace(nextMode) },
+          ) {
+            Text(
+              text =
+                if (state.workspaceMode == WorkspaceMode.HOST_STUDIO) "PLAYER WEB"
+                else "HOST STUDIO",
+              fontFamily = com.example.ui.theme.SpaceGroteskFontFamily,
+              fontSize = if (isCompactWidth) 8.sp else 9.2.sp,
+              letterSpacing = 0.sp,
+              fontWeight = FontWeight.Bold,
+              color = DenzTextPrimary,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier.padding(horizontal = if (isCompactWidth) 6.dp else 9.dp, vertical = 6.dp),
+            )
+          }
+
+          val statusLabel = when (state.sessionStatus) {
+            com.example.domain.model.SessionStatus.ACTIVE -> "LIVE"
+            com.example.domain.model.SessionStatus.PAUSED -> "PAUSED"
+            com.example.domain.model.SessionStatus.IDLE -> "STANDBY"
+          }
+          val statusColor = when (state.sessionStatus) {
+            com.example.domain.model.SessionStatus.ACTIVE -> DenzEmerald
+            com.example.domain.model.SessionStatus.PAUSED -> DenzGold
+            com.example.domain.model.SessionStatus.IDLE -> DenzGold
+          }
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = statusColor.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.7f)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = if (isCompactWidth) 5.dp else 8.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Box(
+                modifier = Modifier.size(5.dp).clip(CircleShape).background(statusColor)
+              )
+              Text(
+                text = statusLabel,
+                fontFamily = com.example.ui.theme.SpaceGroteskFontFamily,
+                fontSize = if (isCompactWidth) 8.sp else 9.2.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Bold,
+                color = statusColor,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+
+          if (onOpenToolsMenu != null && state.workspaceMode == WorkspaceMode.HOST_STUDIO) {
+            androidx.compose.material3.IconButton(
+              onClick = onOpenToolsMenu,
+              modifier = Modifier.testTag("btn_studio_tools_menu"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = "Menu Studio Lainnya",
+                tint = DenzGold,
+                modifier = Modifier.size(19.dp),
+              )
+            }
+          }
         }
       }
     }
@@ -264,10 +304,10 @@ fun DenzStudioSidebar(
         Surface(
           shape = RoundedCornerShape(12.dp),
           color =
-            if (selected) DenzNeonCyan.copy(alpha = 0.16f)
+            if (selected) DenzEmerald.copy(alpha = 0.16f)
             else Color.Transparent,
           border =
-            if (selected) BorderStroke(1.dp, DenzNeonCyan.copy(alpha = 0.7f))
+            if (selected) BorderStroke(1.dp, DenzGold.copy(alpha = 0.75f))
             else null,
           modifier =
             Modifier.fillMaxWidth()
@@ -281,7 +321,7 @@ fun DenzStudioSidebar(
             Icon(
               imageVector = menu.icon(),
               contentDescription = menu.label,
-              tint = if (selected) DenzNeonCyan else DenzTextSecondary,
+              tint = if (selected) DenzEmerald else DenzTextSecondary,
               modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -291,40 +331,7 @@ fun DenzStudioSidebar(
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
               color = if (selected) DenzTextPrimary else DenzTextSecondary,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-fun DenzQrPreviewBox(
-  seedText: String,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    modifier = modifier.size(72.dp),
-    shape = RoundedCornerShape(10.dp),
-    color = Color.White,
-    border = BorderStroke(2.dp, DenzNeonCyan),
-  ) {
-    Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-      val grid = 9
-      val cell = size.width / grid
-      val hash = seedText.hashCode()
-      for (r in 0 until grid) {
-        for (c in 0 until grid) {
-          val isCorner =
-            (r < 3 && c < 3) || (r < 3 && c >= grid - 3) || (r >= grid - 3 && c < 3)
-          val bit = ((hash ushr ((r * grid + c) % 28)) and 1) == 1
-          if (isCorner || bit) {
-            drawRect(
-              color = Color(0xFF050816),
-              topLeft = Offset(c * cell, r * cell),
-              size = Size(cell * 0.88f, cell * 0.88f),
+              softWrap = false,
             )
           }
         }
@@ -436,6 +443,10 @@ class ArenaWebController {
     eval("window.DenzArena && window.DenzArena.onGameEvent && window.DenzArena.onGameEvent('$safeEvent')")
   }
 
+  fun triggerEmote() {
+    eval("window.DenzArena && window.DenzArena.triggerEmote && window.DenzArena.triggerEmote()")
+  }
+
   fun reloadArena(url: String = ArenaWebAssetResolver.LEGACY_ASSET_URL) {
     webView?.post {
       webView?.loadUrl(url)
@@ -486,13 +497,16 @@ fun Arena3DWebView(
     }
 
   val worldSyncJson =
-    remember(state.arenaSummary) {
+    remember(state.arenaSummary, activePlayer.hp, activePlayer.maxHp) {
       JSONObject().apply {
         put("monsterHp", state.arenaSummary.monsterHp)
         put("bossActive", state.arenaSummary.bossActive)
         put("bossHp", state.arenaSummary.bossHp)
         put("portalActive", state.arenaSummary.portalActive)
         put("chestOpenedCount", state.arenaSummary.chestOpenedCount)
+        put("hp", activePlayer.hp)
+        put("maxHp", activePlayer.maxHp)
+        put("isSabotaged", state.arenaSummary.playerSabotaged)
       }.toString()
     }
 

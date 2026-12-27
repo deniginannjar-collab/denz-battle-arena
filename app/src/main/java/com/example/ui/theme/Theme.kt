@@ -1,22 +1,22 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 private val DenzDarkColorScheme =
   darkColorScheme(
-    primary = DenzNeonCyan,
+    primary = DenzEmerald,
     onPrimary = DenzDeepSpace,
-    primaryContainer = DenzNavyElevated,
-    onPrimaryContainer = DenzNeonCyan,
-    secondary = DenzElectricPurple,
-    onSecondary = DenzTextPrimary,
-    secondaryContainer = DenzDeepPurple,
-    onSecondaryContainer = DenzTextPrimary,
+    primaryContainer = DenzEmeraldDeep,
+    onPrimaryContainer = DenzEmerald,
+    secondary = DenzGold,
+    onSecondary = DenzDeepSpace,
+    secondaryContainer = DenzBronzeDark,
+    onSecondaryContainer = DenzBronzeBright,
     tertiary = DenzGold,
     onTertiary = DenzDeepSpace,
     background = DenzDeepSpace,

@@ -1,9 +1,11 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.domain.model.ActiveArenaEvent
 import com.example.domain.model.ActivityKind
+import com.example.domain.model.ArenaCharacterPreset
 import com.example.domain.model.ArenaWeaponType
 import com.example.domain.model.CameraMode
 import com.example.domain.model.CharacterAppearance
@@ -24,6 +26,7 @@ import com.example.domain.model.WorkspaceMode
 import com.example.domain.model.WorldRegion
 import com.example.engine.AuthoritativeArenaValidator
 import com.example.engine.SimulationRosterFactory
+import com.example.engine.StudioPreferencesStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +61,41 @@ class StudioViewModel : ViewModel() {
 
   private var simulationJob: Job? = null
   private var simTick = 0
+  private var preferencesStore: StudioPreferencesStore? = null
+
+  fun attachPreferences(context: Context) {
+    if (preferencesStore != null) return
+    val store = StudioPreferencesStore(context)
+    preferencesStore = store
+    val savedChar = store.loadSelectedCharacter()
+    val savedWeapon = store.loadInitialWeapon()
+    if (savedChar != null || savedWeapon != null) {
+      _uiState.update { cur ->
+        val charPreset = savedChar ?: cur.selectedCharacter
+        val weapon = savedWeapon ?: cur.arenaWeapon
+        val updatedAppearance =
+          cur.hostPlayer.appearance.copy(
+            gender = charPreset.gender,
+            armorStyle = charPreset.armorStyle,
+            weaponType = weapon.label,
+            accentHex = charPreset.accentHex,
+          )
+        cur.copy(
+          selectedCharacter = charPreset,
+          arenaWeapon = weapon,
+          hostPlayer = cur.hostPlayer.copy(appearance = updatedAppearance),
+          participantPlayer = cur.participantPlayer.copy(
+            appearance = cur.participantPlayer.appearance.copy(
+              gender = charPreset.gender,
+              armorStyle = charPreset.armorStyle,
+              weaponType = weapon.label,
+              accentHex = charPreset.accentHex,
+            )
+          ),
+        )
+      }
+    }
+  }
 
   fun selectMenu(menu: StudioMenu) {
     _uiState.update { it.copy(currentMenu = menu, statusBannerMessage = null) }
@@ -228,8 +266,10 @@ class StudioViewModel : ViewModel() {
           chestOpenedCount = 0,
           portalActive = false,
           checkpointReached = false,
+          playerSabotaged = false,
           nearbyTargetLabel = "Jelajahi Mystic Forest",
         ),
+        hostPlayer = state.hostPlayer.copy(hp = state.hostPlayer.maxHp),
         statusBannerMessage = "Simulation Mode di-reset bersih.",
       )
     }
@@ -264,12 +304,16 @@ class StudioViewModel : ViewModel() {
   }
 
   fun setArenaWeapon(weapon: ArenaWeaponType) {
+    preferencesStore?.saveInitialWeapon(weapon)
     _uiState.update { cur ->
       cur.copy(
         arenaWeapon = weapon,
+        hostPlayer = cur.hostPlayer.copy(
+          appearance = cur.hostPlayer.appearance.copy(weaponType = weapon.label)
+        ),
         statusBannerMessage =
-          if (weapon == ArenaWeaponType.UNARMED) "Mode tangan kosong aktif (senjata disembunyikan)"
-          else "Senjata aktif: ${weapon.label}",
+          if (weapon == ArenaWeaponType.UNARMED) "Mode tangan kosong aktif (loadout awal disimpan)"
+          else "Senjata aktif: ${weapon.label} (loadout awal disimpan)",
       )
     }
   }
@@ -279,6 +323,52 @@ class StudioViewModel : ViewModel() {
     val curIdx = entries.indexOf(_uiState.value.arenaWeapon)
     val next = entries[(curIdx + 1) % entries.size]
     setArenaWeapon(next)
+  }
+
+  fun selectCharacterPreset(preset: ArenaCharacterPreset) {
+    if (!preset.isAvailable) {
+      _uiState.update { cur ->
+        cur.copy(
+          selectedCharacter = ArenaCharacterPreset.SOLDIER,
+          statusBannerMessage = "Slot ${preset.label} masih kosong — karakter aktif sementara: Soldier.",
+        )
+      }
+      return
+    }
+    preferencesStore?.saveSelectedCharacter(preset)
+    _uiState.update { cur ->
+      val nextAppearance =
+        cur.hostPlayer.appearance.copy(
+          gender = preset.gender,
+          armorStyle = preset.armorStyle,
+          weaponType = cur.arenaWeapon.label,
+          accentHex = preset.accentHex,
+        )
+      val nextGuestAppearance =
+        cur.participantPlayer.appearance.copy(
+          gender = preset.gender,
+          armorStyle = preset.armorStyle,
+          weaponType = cur.arenaWeapon.label,
+          accentHex = preset.accentHex,
+        )
+      cur.copy(
+        selectedCharacter = preset,
+        hostPlayer = cur.hostPlayer.copy(appearance = nextAppearance),
+        participantPlayer = cur.participantPlayer.copy(appearance = nextGuestAppearance),
+        statusBannerMessage = "Karakter ${preset.label} (${preset.roleTag}) dipilih & disimpan.",
+      )
+    }
+  }
+
+  fun cycleCharacterPreset(step: Int) {
+    val available = ArenaCharacterPreset.entries.filter { it.isAvailable }
+    if (available.size <= 1) {
+      selectCharacterPreset(ArenaCharacterPreset.SOLDIER)
+      return
+    }
+    val curIdx = available.indexOf(_uiState.value.selectedCharacter).coerceAtLeast(0)
+    val nextIdx = ((curIdx + step) % available.size + available.size) % available.size
+    selectCharacterPreset(available[nextIdx])
   }
 
   fun setAudioVolume(volume: Float) {
@@ -650,10 +740,22 @@ class StudioViewModel : ViewModel() {
       state.copy(
         inventory = updatedInv,
         hostPlayer = healedHost,
+        arenaSummary = state.arenaSummary.copy(playerSabotaged = false),
         statusBannerMessage = "Elixir Hutan digunakan (+30 HP, +25 Energi).",
       )
     }
     markSimCheck("SIM-08", SimCheckStatus.PASS, "XP, level, inventory & misi aktif")
+  }
+
+  fun setPlayerSabotaged(sabotaged: Boolean) {
+    _uiState.update { state ->
+      state.copy(
+        arenaSummary = state.arenaSummary.copy(
+          playerSabotaged = sabotaged,
+          nearbyTargetLabel = if (sabotaged) "Terkena sabotase! Gerakan melambat." else "Kondisi pulih normal.",
+        ),
+      )
+    }
   }
 
   private fun grantPlayerXp(amount: Int, reason: String) {
