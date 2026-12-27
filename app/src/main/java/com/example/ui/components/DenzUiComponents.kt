@@ -135,6 +135,7 @@ fun DenzStatusChip(
 fun StudioMenu.icon(): ImageVector =
   when (this) {
     StudioMenu.DASHBOARD -> Icons.Filled.Dashboard
+    StudioMenu.LOBBY -> Icons.Filled.Groups
     StudioMenu.BATTLE_ARENA -> Icons.Filled.SportsEsports
     StudioMenu.TIKTOK_CONNECT -> Icons.Filled.LiveTv
     StudioMenu.PLAYERS -> Icons.Filled.Groups
@@ -234,11 +235,13 @@ fun DenzBrandHeader(
 
           val statusLabel = when (state.sessionStatus) {
             com.example.domain.model.SessionStatus.ACTIVE -> "LIVE"
+            com.example.domain.model.SessionStatus.LOBBY -> "LOBBY"
             com.example.domain.model.SessionStatus.PAUSED -> "PAUSED"
             com.example.domain.model.SessionStatus.IDLE -> "STANDBY"
           }
           val statusColor = when (state.sessionStatus) {
             com.example.domain.model.SessionStatus.ACTIVE -> DenzEmerald
+            com.example.domain.model.SessionStatus.LOBBY -> DenzNeonCyan
             com.example.domain.model.SessionStatus.PAUSED -> DenzGold
             com.example.domain.model.SessionStatus.IDLE -> Color(0xFFE6C275)
           }
@@ -299,7 +302,7 @@ fun DenzStudioSidebar(
         color = DenzTextMuted,
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
       )
-      StudioMenu.entries.forEach { menu ->
+      StudioMenu.entries.filter { it != StudioMenu.LOBBY }.forEach { menu ->
         val selected = menu == currentMenu
         Surface(
           shape = RoundedCornerShape(12.dp),
@@ -497,6 +500,32 @@ class ArenaWebController {
 
   fun triggerRevive() {
     eval("window.DenzArena && window.DenzArena.triggerRevive && window.DenzArena.triggerRevive()")
+  }
+
+  fun triggerReload() {
+    eval("window.DenzArena && window.DenzArena.triggerReload && window.DenzArena.triggerReload()")
+  }
+
+  fun triggerGrenade() {
+    eval("window.DenzArena && window.DenzArena.triggerGrenade && window.DenzArena.triggerGrenade()")
+  }
+
+  fun toggleProne() {
+    eval("window.DenzArena && window.DenzArena.toggleProne && window.DenzArena.toggleProne()")
+  }
+
+  fun toggleCrouchAim() {
+    eval("window.DenzArena && window.DenzArena.toggleCrouchAim && window.DenzArena.toggleCrouchAim()")
+  }
+
+  fun setStance(stance: String) {
+    val safeStance = stance.replace("'", "")
+    eval("window.DenzArena && window.DenzArena.setStance && window.DenzArena.setStance('$safeStance')")
+  }
+
+  fun triggerMelee(style: String = "auto") {
+    val safeStyle = style.replace("'", "")
+    eval("window.DenzArena && window.DenzArena.triggerMelee && window.DenzArena.triggerMelee('$safeStyle')")
   }
 
   fun reloadArena(url: String = ArenaWebAssetResolver.THREE_BASE_URL) {
@@ -760,6 +789,11 @@ fun Arena3DWebView(
   LaunchedEffect(pageLoaded, state.arenaWeapon) {
     if (pageLoaded) {
       controller.setWeapon(state.arenaWeapon.wireId)
+    }
+  }
+  LaunchedEffect(pageLoaded, state.stance) {
+    if (pageLoaded) {
+      controller.setStance(state.stance.wireId)
     }
   }
 }

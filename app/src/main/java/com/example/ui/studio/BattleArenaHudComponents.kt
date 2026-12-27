@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -572,6 +576,143 @@ fun TacticalNovaButton(
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
         )
+      }
+    }
+  }
+}
+
+@Composable
+fun TacticalActionPillButton(
+  icon: ImageVector,
+  label: String,
+  contentDescription: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  subLabel: String? = null,
+  active: Boolean = false,
+  enabled: Boolean = true,
+  accentColor: Color = DenzGold,
+) {
+  Box(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .width(58.dp)
+        .height(48.dp)
+        .alpha(if (enabled) 1f else 0.45f)
+        .clickable(enabled = enabled, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(9.dp),
+      color = if (active) accentColor.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.46f),
+      border = BorderStroke(
+        width = if (active) 1.4.dp else 0.9.dp,
+        color = if (active) accentColor else Color.White.copy(alpha = 0.28f),
+      ),
+      modifier = Modifier.width(56.dp).height(34.dp),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (active) accentColor else Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(12.dp),
+          )
+          Text(
+            text = label,
+            color = if (active) accentColor else Color.White.copy(alpha = 0.92f),
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+        if (subLabel != null) {
+          Text(
+            text = subLabel,
+            color = if (active) accentColor else DenzTextSecondary,
+            fontSize = 7.2.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun TacticalGrenadeButton(
+  cooldownRemainingSec: Float,
+  totalCooldownSec: Float,
+  onTrigger: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val onCooldown = cooldownRemainingSec > 0.05f
+  val progress = (cooldownRemainingSec / totalCooldownSec).coerceIn(0f, 1f)
+
+  Box(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .size(48.dp)
+        .clickable(enabled = !onCooldown, onClick = onTrigger),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(44.dp)
+          .clip(CircleShape)
+          .background(Color.Black.copy(alpha = if (onCooldown) 0.58f else 0.40f))
+          .border(
+            width = 1.2.dp,
+            color = if (onCooldown) DenzTextMuted.copy(alpha = 0.55f) else Color(0xFFFF8A2B).copy(alpha = 0.88f),
+            shape = CircleShape,
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Filled.LocalFireDepartment,
+          contentDescription = "Lempar Granat",
+          tint = if (onCooldown) DenzTextMuted else Color(0xFFFFB24D),
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = if (onCooldown) "${cooldownRemainingSec.roundToInt().coerceAtLeast(1)}s" else "BOM",
+          color = Color.White,
+          fontSize = 7.5.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+        )
+      }
+
+      if (onCooldown) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          val stroke = 2.5.dp.toPx()
+          drawArc(
+            color = Color(0xFFFF8A2B),
+            startAngle = -90f,
+            sweepAngle = 360f * (1f - progress),
+            useCenter = false,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(size.width - stroke, size.height - stroke),
+          )
+        }
       }
     }
   }

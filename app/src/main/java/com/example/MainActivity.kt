@@ -62,6 +62,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.domain.model.SessionStatus
 import com.example.domain.model.StudioMenu
 import com.example.domain.model.WorkspaceMode
 import com.example.ui.StudioViewModel
@@ -77,6 +78,7 @@ import com.example.ui.studio.MatchHistoryScreen
 import com.example.ui.studio.PlayersScreen
 import com.example.ui.studio.SettingsScreen
 import com.example.ui.studio.StudioDashboardScreen
+import com.example.ui.studio.StudioLobbyScreen
 import com.example.ui.studio.TikTokConnectScreen
 import com.example.ui.theme.DenzBronzeDark
 import com.example.ui.theme.DenzDeepSpace
@@ -135,7 +137,7 @@ fun DenzLiveStudioApp(
 
   val isArenaActive =
     (state.workspaceMode == WorkspaceMode.HOST_STUDIO && state.currentMenu == StudioMenu.BATTLE_ARENA) ||
-      (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL && state.participantJoined)
+      (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL && state.participantJoined && state.sessionStatus != SessionStatus.LOBBY)
 
   DisposableEffect(isArenaActive) {
     val activity = context.findActivity()
@@ -156,6 +158,8 @@ fun DenzLiveStudioApp(
   BackHandler(enabled = state.workspaceMode == WorkspaceMode.PLAYER_PORTAL || state.currentMenu != StudioMenu.DASHBOARD) {
     if (state.workspaceMode == WorkspaceMode.PLAYER_PORTAL) {
       viewModel.setWorkspaceMode(WorkspaceMode.HOST_STUDIO)
+    } else if (state.currentMenu == StudioMenu.LOBBY) {
+      viewModel.leaveLobby()
     } else if (state.currentMenu != StudioMenu.DASHBOARD) {
       viewModel.selectMenu(StudioMenu.DASHBOARD)
     }
@@ -175,7 +179,7 @@ fun DenzLiveStudioApp(
   val showDashboardForestBg =
     !isArenaActive &&
       state.workspaceMode == WorkspaceMode.HOST_STUDIO &&
-      state.currentMenu == StudioMenu.DASHBOARD
+      (state.currentMenu == StudioMenu.DASHBOARD || state.currentMenu == StudioMenu.LOBBY)
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
@@ -220,11 +224,15 @@ fun DenzLiveStudioApp(
         }
       } else {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-          DenzBrandHeader(
-            state = state,
-            onSwitchWorkspace = { mode -> viewModel.setWorkspaceMode(mode) },
-            onOpenToolsMenu = { showToolsDialog = true },
-          )
+          val showBrandHeader =
+            !(state.workspaceMode == WorkspaceMode.HOST_STUDIO && state.currentMenu == StudioMenu.LOBBY)
+          if (showBrandHeader) {
+            DenzBrandHeader(
+              state = state,
+              onSwitchWorkspace = { mode -> viewModel.setWorkspaceMode(mode) },
+              onOpenToolsMenu = { showToolsDialog = true },
+            )
+          }
 
           if (state.statusBannerMessage != null) {
             Surface(
@@ -309,6 +317,12 @@ private fun StudioContentRouter(
         viewModel = viewModel,
         onOpenArena = { viewModel.selectMenu(StudioMenu.BATTLE_ARENA) },
         showBackground = false,
+        modifier = modifier,
+      )
+    StudioMenu.LOBBY ->
+      StudioLobbyScreen(
+        state = state,
+        viewModel = viewModel,
         modifier = modifier,
       )
     StudioMenu.BATTLE_ARENA ->

@@ -1,0 +1,96 @@
+{
+  "manifestVersion": "2.0.0-blueprint-supplement",
+  "project": "DENZ REALM",
+  "gameTitle": "DENZ BATTLE ARENA",
+  "note": "Manifest pelengkap terpisah agar tidak menimpa app/src/main/assets/arena/models/asset_manifest.json yang sudah ada.",
+  "sourceDocumentStatus": {
+    "expectedFile": "docs/Cetak_Biru_DENZ_REALM_DENZ_BATTLE_ARENA.docx",
+    "foundInRepo": false,
+    "actionRequired": "Salin file DOCX cetak biru ke docs/ untuk audit detail lanjutan."
+  },
+  "existingAssetsUntouched": [
+    "app/src/main/assets/models/hero_male.glb",
+    "app/src/main/assets/models/soldier_sf.glb",
+    "app/src/main/assets/models/avatar_brag_claps.glb",
+    "app/src/main/assets/models/weapons/weapons.json",
+    "app/src/main/assets/models/weapons/pistol/weapon_pistol.glb",
+    "app/src/main/assets/models/weapons/rifle/rifle_hk416.glb",
+    "app/src/main/assets/arena/models/asset_manifest.json"
+  ],
+  "plannedCharacters": [
+    {
+      "id": "hero_male_blueprint_v2",
+      "label": "Hero Pria (Produksi Blueprint)",
+      "targetFolder": "app/src/main/assets/arena/models/characters/hero_male_v2/",
+      "triangleBudget": "25000-35000 tris",
+      "pbrTextures": "1K-2K WebP (BaseColor, Normal OpenGL, ORM: AO/Roughness/Metallic)",
+      "rightHandSocket": {
+        "requiredBoneNames": ["mixamorigRightHand", "RightHand"],
+        "purpose": "Mount senjata pedang / senjata jarak dekat terpisah",
+        "swordAssetSeparated": true
+      },
+      "requiredClips": ["Idle", "Walk", "Run", "Jump", "Attack", "Defend"],
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "id": "hero_female_blueprint_v2",
+      "label": "Hero Wanita (Produksi Blueprint)",
+      "targetFolder": "app/src/main/assets/arena/models/characters/hero_female/",
+      "triangleBudget": "25000-35000 tris",
+      "pbrTextures": "1K-2K WebP (BaseColor, Normal OpenGL, ORM: AO/Roughness/Metallic)",
+      "rightHandSocket": {
+        "requiredBoneNames": ["mixamorigRightHand", "RightHand"],
+        "purpose": "Mount senjata pedang / senjata jarak dekat terpisah",
+        "swordAssetSeparated": true
+      },
+      "requiredClips": ["Idle", "Walk", "Run", "Jump", "Attack", "Defend"],
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "id": "sword_separate_socket",
+      "label": "Pedang Terpisah (Right Hand Socket)",
+      "targetFolder": "app/src/main/assets/arena/models/props/weapons_melee/",
+      "triangleBudget": "1800-3500 tris",
+      "pbrTextures": "1K WebP",
+      "originPivot": "(0,0,0) di tengah grip/gagang pedang",
+      "status": "placeholder_belum_tersedia"
+    }
+  ],
+  "mysticForestEnvironment": [
+    {
+      "category": "vegetation",
+      "targetFolder": "app/src/main/assets/arena/models/environment/vegetation/",
+      "items": ["Pohon daun lebar (LOD0/LOD1)", "Pohon pinus hutan", "Pakis & semak instanced", "Rumpun rumput alpha cards"],
+      "renderingHint": "THREE.InstancedMesh + wind sway shader",
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "category": "rocks",
+      "targetFolder": "app/src/main/assets/arena/models/environment/rocks/",
+      "items": ["Batu lumut kecil/sedang", "Batu besar & tebing lembah", "Batu setapak kuno"],
+      "pbrTextures": "1K-2K WebP",
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "category": "water",
+      "targetFolder": "app/src/main/assets/arena/models/environment/water/",
+      "items": ["Mesh permukaan sungai", "Normal flow map", "Foam tepian batu"],
+      "renderingHint": "Custom Three.js UV flow water shader",
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "category": "ruins",
+      "targetFolder": "app/src/main/assets/arena/models/environment/ruins/",
+      "items": ["Pilar kuno berlumut", "Jembatan batu sungai", "Gerbang/reruntuhan arena", "Kastil latar jauh (far LOD)"],
+      "pbrTextures": "1K-2K WebP",
+      "status": "placeholder_belum_tersedia"
+    },
+    {
+      "category": "lighting_fog",
+      "targetFolder": "app/src/main/assets/arena/models/environment/lighting_fog/",
+      "items": ["HDRI 1K equirectangular (.hdr)", "Preset directional sun/rim light", "Konfigurasi Exponential/Linear Fog hutan pagi/senja"],
+      "qualityTiers": ["LOW", "MEDIUM", "HIGH"],
+      "status": "placeholder_belum_tersedia"
+    }
+  ]
+}

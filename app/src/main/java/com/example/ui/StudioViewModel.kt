@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.domain.model.ActiveArenaEvent
 import com.example.domain.model.ActivityKind
 import com.example.domain.model.ArenaCharacterPreset
+import com.example.domain.model.ArenaPosture
 import com.example.domain.model.ArenaWeaponType
 import com.example.domain.model.CameraMode
+import com.example.domain.model.Stance
 import com.example.domain.model.CharacterAppearance
 import com.example.domain.model.CharacterGender
 import com.example.domain.model.GiftEventType
@@ -105,20 +107,148 @@ class StudioViewModel : ViewModel() {
   }
 
   fun startSession() {
+    openLobby()
+  }
+
+  fun openLobby() {
+    _uiState.update { state ->
+      val code = if (state.sessionCode.isBlank()) "DENZ-${Random.nextInt(1000, 9999)}" else state.sessionCode
+      val preservedLobby = state.sessionStatus == SessionStatus.LOBBY
+      state.copy(
+        sessionCode = code,
+        joinUrl = "https://player.denzarena.local/join/$code",
+        sessionStatus = if (state.sessionStatus == SessionStatus.ACTIVE) SessionStatus.ACTIVE else SessionStatus.LOBBY,
+        currentMenu = StudioMenu.LOBBY,
+        statusBannerMessage =
+          if (preservedLobby) "Kembali ke Lobby Room $code."
+          else "Lobi $code dibuka. Semua pemain harus Ready sebelum Host tekan MULAI PERTANDINGAN.",
+        activityFeed =
+          if (preservedLobby) {
+            state.activityFeed
+          } else {
+            prependActivity(
+              state.activityFeed,
+              LiveActivityItem(
+                id = "sys_lobby_${System.currentTimeMillis()}",
+                author = "LOBBY",
+                message = "Lobi match $code dibuka oleh ${state.hostPlayer.name}.",
+                kind = ActivityKind.SYSTEM,
+                timestampLabel = "LOBBY",
+                isSimulated = state.simulationRunning,
+              ),
+            )
+          },
+      )
+    }
+  }
+
+  fun leaveLobby() {
+    _uiState.update { state ->
+      state.copy(
+        currentMenu = StudioMenu.DASHBOARD,
+        statusBannerMessage = null,
+      )
+    }
+  }
+
+  fun setRoomCapacity(capacity: Int) {
+    val clamped = capacity.coerceIn(2, 12)
+    _uiState.update { state ->
+      state.copy(
+        roomCapacity = clamped,
+        statusBannerMessage = "Kapasitas room diatur ke $clamped pemain.",
+      )
+    }
+  }
+
+  fun regenerateRoomCode() {
+    val newCode = "DENZ-${Random.nextInt(1000, 9999)}"
+    _uiState.update { state ->
+      state.copy(
+        sessionCode = newCode,
+        joinUrl = "https://player.denzarena.local/join/$newCode",
+        statusBannerMessage = "Kode room diperbarui menjadi $newCode.",
+      )
+    }
+  }
+
+  fun setPlayerReady(playerId: String, ready: Boolean) {
+    _uiState.update { state ->
+      var targetName: String? = null
+      val nextHost =
+        if (state.hostPlayer.id == playerId) {
+          targetName = state.hostPlayer.name
+          state.hostPlayer.copy(isReady = ready)
+        } else state.hostPlayer
+      val nextParticipant =
+        if (state.participantJoined && state.participantPlayer.id == playerId) {
+          targetName = state.participantPlayer.name
+          state.participantPlayer.copy(isReady = ready)
+        } else state.participantPlayer
+      val nextDummies =
+        state.dummyPlayers.map { d ->
+          if (d.id == playerId) {
+            targetName = d.name
+            d.copy(isReady = ready)
+          } else d
+        }
+      if (targetName == null) return@update state
+      state.copy(
+        hostPlayer = nextHost,
+        participantPlayer = nextParticipant,
+        dummyPlayers = nextDummies,
+        statusBannerMessage =
+          if (ready) "$targetName berstatus READY di lobi."
+          else "$targetName membatalkan status Ready.",
+      )
+    }
+  }
+
+  fun togglePlayerReady(playerId: String) {
+    val cur = _uiState.value
+    val player = cur.lobbyPlayers.firstOrNull { it.id == playerId } ?: return
+    setPlayerReady(playerId, !player.isReady)
+  }
+
+  fun setAllQueuePlayersReady(ready: Boolean = true) {
+    _uiState.update { state ->
+      state.copy(
+        dummyPlayers = state.dummyPlayers.map { d ->
+          if (d.connectionState == PlayerConnectionState.ONLINE) d.copy(isReady = ready) else d
+        },
+        statusBannerMessage =
+          if (ready) "Seluruh pemain antrean simulasi ditandai READY."
+          else "Status Ready pemain antrean di-reset.",
+      )
+    }
+  }
+
+  fun startMatchFromLobby(): Boolean {
+    val cur = _uiState.value
+    if (!cur.allLobbyPlayersReady) {
+      _uiState.update { state ->
+        state.copy(
+          statusBannerMessage =
+            "Belum bisa mulai: ${state.readyPlayerCount}/${state.lobbyPlayers.size} pemain Ready.",
+        )
+      }
+      return false
+    }
     _uiState.update { state ->
       val code = if (state.sessionCode.isBlank()) "DENZ-${Random.nextInt(1000, 9999)}" else state.sessionCode
       state.copy(
         sessionCode = code,
         joinUrl = "https://player.denzarena.local/join/$code",
         sessionStatus = SessionStatus.ACTIVE,
-        statusBannerMessage = "Sesi $code aktif. Host siap bermain di Mystic Forest.",
+        currentMenu = StudioMenu.BATTLE_ARENA,
+        statusBannerMessage = "Match $code dimulai oleh Host!",
         activityFeed =
           prependActivity(
             state.activityFeed,
             LiveActivityItem(
               id = "sys_start_${System.currentTimeMillis()}",
               author = "STUDIO",
-              message = "Sesi permainan $code dimulai oleh ${state.hostPlayer.name}.",
+              message = "Match $code dimulai oleh ${state.hostPlayer.name} (${state.lobbyPlayers.size} pemain Ready).",
               kind = ActivityKind.SYSTEM,
               timestampLabel = "LIVE",
               isSimulated = state.simulationRunning,
@@ -126,6 +256,7 @@ class StudioViewModel : ViewModel() {
           ),
       )
     }
+    return true
   }
 
   fun pauseSession() {
@@ -158,6 +289,12 @@ class StudioViewModel : ViewModel() {
         )
       state.copy(
         sessionStatus = SessionStatus.IDLE,
+        currentMenu = if (state.currentMenu == StudioMenu.LOBBY) StudioMenu.DASHBOARD else state.currentMenu,
+        stance = Stance.STAND,
+        hostPlayer = state.hostPlayer.copy(isReady = false),
+        participantPlayer = state.participantPlayer.copy(isReady = false),
+        dummyPlayers = state.dummyPlayers.map { it.copy(isReady = false) },
+        arenaSummary = state.arenaSummary.copy(playerPosture = Stance.STAND),
         matchHistory = listOf(record) + state.matchHistory,
         activeEvents = emptyList(),
         statusBannerMessage = "Sesi ${state.sessionCode} diakhiri & disimpan ke Match History.",
@@ -180,7 +317,7 @@ class StudioViewModel : ViewModel() {
       state.copy(
         simulationEnabled = true,
         simulationRunning = true,
-        sessionStatus = SessionStatus.ACTIVE,
+        sessionStatus = if (state.sessionStatus == SessionStatus.IDLE) SessionStatus.ACTIVE else state.sessionStatus,
         dummyPlayers = dummies,
         statusBannerMessage = "Simulation Mode aktif: 6 dummy players bergabung (zero external requests).",
         activityFeed =
@@ -209,7 +346,19 @@ class StudioViewModel : ViewModel() {
           if (current.sessionStatus == SessionStatus.PAUSED) continue
 
           simTick++
-          val movedDummies = SimulationRosterFactory.stepDummyPlayers(current.dummyPlayers, simTick)
+          var movedDummies = SimulationRosterFactory.stepDummyPlayers(current.dummyPlayers, simTick)
+          if (current.sessionStatus == SessionStatus.LOBBY && simTick % 2 == 0) {
+            var markedOne = false
+            movedDummies =
+              movedDummies.map { d ->
+                if (!markedOne && !d.isReady && d.connectionState == PlayerConnectionState.ONLINE) {
+                  markedOne = true
+                  d.copy(isReady = true)
+                } else {
+                  d
+                }
+              }
+          }
           val updatedEvents =
             current.activeEvents
               .map { it.copy(remainingSeconds = it.remainingSeconds - 1) }
@@ -258,6 +407,7 @@ class StudioViewModel : ViewModel() {
       state.copy(
         dummyPlayers = emptyList(),
         activeEvents = emptyList(),
+        stance = Stance.STAND,
         arenaSummary = state.arenaSummary.copy(
           monsterHp = 180,
           bossActive = false,
@@ -266,9 +416,11 @@ class StudioViewModel : ViewModel() {
           portalActive = false,
           checkpointReached = false,
           playerSabotaged = false,
+          playerPosture = Stance.STAND,
           nearbyTargetLabel = "Jelajahi Mystic Forest",
         ),
-        hostPlayer = state.hostPlayer.copy(hp = state.hostPlayer.maxHp),
+        hostPlayer = state.hostPlayer.copy(hp = state.hostPlayer.maxHp, isReady = false),
+        participantPlayer = state.participantPlayer.copy(isReady = false),
         statusBannerMessage = "Simulation Mode di-reset bersih.",
       )
     }
@@ -293,8 +445,20 @@ class StudioViewModel : ViewModel() {
   fun setArenaWeapon(weapon: ArenaWeaponType) {
     preferencesStore?.saveInitialWeapon(weapon)
     _uiState.update { cur ->
+      val (curAmmo, maxAmmo, reserveAmmo) = when (weapon) {
+        ArenaWeaponType.PISTOL -> Triple(12, 12, 72)
+        ArenaWeaponType.RIFLE -> Triple(30, 30, 120)
+        ArenaWeaponType.SHOTGUN -> Triple(6, 6, 36)
+        ArenaWeaponType.UNARMED -> Triple(0, 0, 0)
+      }
       cur.copy(
         arenaWeapon = weapon,
+        arenaSummary = cur.arenaSummary.copy(
+          ammoCurrent = curAmmo,
+          ammoMax = maxAmmo,
+          ammoReserve = reserveAmmo,
+          isReloading = false,
+        ),
         hostPlayer = cur.hostPlayer.copy(
           appearance = cur.hostPlayer.appearance.copy(weaponType = weapon.label)
         ),
@@ -310,6 +474,37 @@ class StudioViewModel : ViewModel() {
     val curIdx = entries.indexOf(_uiState.value.arenaWeapon)
     val next = entries[(curIdx + 1) % entries.size]
     setArenaWeapon(next)
+  }
+
+  fun cycleAvailableArenaWeapon(availableWeapons: List<ArenaWeaponType>) {
+    val cycleList = (availableWeapons.filter { it != ArenaWeaponType.UNARMED } + ArenaWeaponType.UNARMED).distinct()
+    val curIdx = cycleList.indexOf(_uiState.value.arenaWeapon)
+    val next = if (curIdx == -1) cycleList.first() else cycleList[(curIdx + 1) % cycleList.size]
+    setArenaWeapon(next)
+  }
+
+  fun setStance(stance: Stance) {
+    _uiState.update { cur ->
+      val activeHp =
+        if (cur.workspaceMode == WorkspaceMode.PLAYER_PORTAL && cur.participantJoined) cur.participantPlayer.hp
+        else cur.hostPlayer.hp
+      val safeStance = if (activeHp <= 0) Stance.STAND else stance
+      if (cur.stance == safeStance && cur.arenaSummary.playerPosture == safeStance) {
+        return@update cur
+      }
+      cur.copy(
+        stance = safeStance,
+        arenaSummary = cur.arenaSummary.copy(
+          playerPosture = safeStance,
+          nearbyTargetLabel = "Stance: ${safeStance.label}",
+        ),
+      )
+    }
+  }
+
+  fun toggleStance(target: Stance) {
+    val cur = _uiState.value.stance
+    setStance(if (cur == target) Stance.STAND else target)
   }
 
   fun selectCharacterPreset(preset: ArenaCharacterPreset) {
@@ -491,9 +686,10 @@ class StudioViewModel : ViewModel() {
         participantPlayer = cur.participantPlayer.copy(
           name = cleanName,
           appearance = appearance,
+          isReady = false,
           connectionState = PlayerConnectionState.ONLINE,
         ),
-        statusBannerMessage = "$cleanName bergabung ke Mystic Forest!",
+        statusBannerMessage = "$cleanName bergabung ke Lobi / Mystic Forest!",
         activityFeed =
           prependActivity(
             cur.activityFeed,
@@ -576,6 +772,137 @@ class StudioViewModel : ViewModel() {
           _uiState.update { it.copy(arenaWeapon = weaponType) }
         }
       }
+      "AMMO_STATE", "RELOAD_COMPLETE" -> {
+        val curAmmo = json.optInt("current", _uiState.value.arenaSummary.ammoCurrent).coerceAtLeast(0)
+        val maxAmmo = json.optInt("max", _uiState.value.arenaSummary.ammoMax).coerceAtLeast(0)
+        val reserveAmmo = json.optInt("reserve", _uiState.value.arenaSummary.ammoReserve).coerceAtLeast(0)
+        val reloading = json.optBoolean("reloading", false)
+        _uiState.update { state ->
+          state.copy(
+            arenaSummary = state.arenaSummary.copy(
+              ammoCurrent = curAmmo,
+              ammoMax = maxAmmo,
+              ammoReserve = reserveAmmo,
+              isReloading = reloading,
+              nearbyTargetLabel =
+                if (eventType == "RELOAD_COMPLETE") "Reload selesai ($curAmmo/$reserveAmmo)"
+                else state.arenaSummary.nearbyTargetLabel,
+            )
+          )
+        }
+      }
+      "POSTURE_CHANGED", "STANCE_CHANGED" -> {
+        val raw = json.optString("stance").ifBlank { json.optString("posture") }
+        val nextStance = Stance.fromWireId(raw)
+        _uiState.update { state ->
+          state.copy(
+            stance = nextStance,
+            arenaSummary = state.arenaSummary.copy(
+              playerPosture = nextStance,
+              nearbyTargetLabel = "Stance: ${nextStance.label}",
+            ),
+          )
+        }
+      }
+      "GRENADE_EXPLODED" -> {
+        val hitMonster = json.optBoolean("hitMonster", false)
+        val rawDamage = json.optInt("damage", 45)
+        val validatedDamage = if (hitMonster) rawDamage.coerceIn(15, 70) else 0
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+          val summary = state.arenaSummary
+          if (hitMonster) {
+            val nextMonHp = max(0, summary.monsterHp - validatedDamage)
+            val defeated = nextMonHp == 0
+            val nextQuests = if (defeated) advanceQuest(state.quests, "q_slime") else state.quests
+            state.copy(
+              arenaSummary = summary.copy(
+                monsterHp = if (defeated) 180 else nextMonHp,
+                nearbyTargetLabel =
+                  if (defeated) "Ledakan granat menumbangkan Monster!"
+                  else "Ledakan granat -$validatedDamage HP!",
+              ),
+              quests = nextQuests,
+              activityFeed = prependActivity(
+                state.activityFeed,
+                LiveActivityItem(
+                  id = "grenade_$now",
+                  author = activePlayerName(state),
+                  message = "Granat mengenai Monster (-$validatedDamage HP)",
+                  kind = ActivityKind.COMBAT,
+                  timestampLabel = "GRENADE",
+                  isSimulated = state.simulationRunning,
+                ),
+              ),
+            )
+          } else {
+            state.copy(
+              arenaSummary = summary.copy(nearbyTargetLabel = "Granat meledak di arena!")
+            )
+          }
+        }
+        if (hitMonster) {
+          grantPlayerXp(35, "Granat mengenai target")
+          markSimCheck("SIM-07", SimCheckStatus.PASS, "Ledakan granat AoE (-$validatedDamage HP) tervalidasi")
+          markSimCheck("SIM-11", SimCheckStatus.PASS, "Monster merespons ledakan granat")
+        }
+      }
+      "MONSTER_ROAR" -> {
+        _uiState.update { state ->
+          state.copy(
+            arenaSummary = state.arenaSummary.copy(
+              monsterAiState = "ROAR",
+              nearbyTargetLabel = "Monster mengaum! Bersiap menghindar...",
+            )
+          )
+        }
+      }
+      "MONSTER_RIG_STATUS" -> {
+        val aiState = json.optString("aiState", "")
+        if (aiState.isNotBlank()) {
+          _uiState.update { state ->
+            state.copy(arenaSummary = state.arenaSummary.copy(monsterAiState = aiState))
+          }
+        }
+      }
+      "MONSTER_ATTACK_PLAYER" -> {
+        val rawDmg = json.optInt("damage", 12).coerceIn(1, 35)
+        val blocked = json.optBoolean("blocked", false)
+        _uiState.update { state ->
+          val isGuest = state.workspaceMode == WorkspaceMode.PLAYER_PORTAL && state.participantJoined
+          if (isGuest) {
+            val nextHp = max(0, state.participantPlayer.hp - rawDmg)
+            val nextStance = if (nextHp == 0) Stance.STAND else state.stance
+            state.copy(
+              stance = nextStance,
+              participantPlayer = state.participantPlayer.copy(hp = nextHp),
+              arenaSummary = state.arenaSummary.copy(
+                monsterAiState = "ATTACK",
+                playerPosture = nextStance,
+                nearbyTargetLabel =
+                  if (blocked) "Cakaran monster ditangkis (-$rawDmg HP)"
+                  else if (nextHp == 0) "Pemain tumbang! Tekan Revive untuk bangkit."
+                  else "Terkena cakaran monster (-$rawDmg HP)!",
+              ),
+            )
+          } else {
+            val nextHp = max(0, state.hostPlayer.hp - rawDmg)
+            val nextStance = if (nextHp == 0) Stance.STAND else state.stance
+            state.copy(
+              stance = nextStance,
+              hostPlayer = state.hostPlayer.copy(hp = nextHp),
+              arenaSummary = state.arenaSummary.copy(
+                monsterAiState = "ATTACK",
+                playerPosture = nextStance,
+                nearbyTargetLabel =
+                  if (blocked) "Cakaran monster ditangkis (-$rawDmg HP)"
+                  else if (nextHp == 0) "Pemain tumbang! Tekan Revive untuk bangkit."
+                  else "Terkena cakaran monster (-$rawDmg HP)!",
+              ),
+            )
+          }
+        }
+      }
       "SKILL_NOVA" -> {
         val hitMonster = json.optBoolean("hitMonster", false)
         if (hitMonster) {
@@ -628,6 +955,33 @@ class StudioViewModel : ViewModel() {
           state.copy(quests = advanceQuest(state.quests, "q_explore"))
         }
         grantPlayerXp(25, "Eksplorasi Reruntuhan Mystic")
+      }
+    }
+  }
+
+  fun reviveActivePlayer() {
+    _uiState.update { state ->
+      val isGuest = state.workspaceMode == WorkspaceMode.PLAYER_PORTAL && state.participantJoined
+      if (isGuest) {
+        val targetHp = max(state.participantPlayer.hp, (state.participantPlayer.maxHp * 0.65f).toInt())
+        state.copy(
+          stance = Stance.STAND,
+          participantPlayer = state.participantPlayer.copy(hp = targetHp),
+          arenaSummary = state.arenaSummary.copy(
+            playerPosture = Stance.STAND,
+            nearbyTargetLabel = "${state.participantPlayer.name} bangkit kembali!",
+          ),
+        )
+      } else {
+        val targetHp = max(state.hostPlayer.hp, (state.hostPlayer.maxHp * 0.65f).toInt())
+        state.copy(
+          stance = Stance.STAND,
+          hostPlayer = state.hostPlayer.copy(hp = targetHp),
+          arenaSummary = state.arenaSummary.copy(
+            playerPosture = Stance.STAND,
+            nearbyTargetLabel = "${state.hostPlayer.name} bangkit kembali!",
+          ),
+        )
       }
     }
   }

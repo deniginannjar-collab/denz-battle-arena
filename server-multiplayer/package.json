@@ -1,0 +1,14 @@
+{
+  "name": "denz-battle-arena-multiplayer-skeleton",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone multiplayer room & player manager skeleton for DENZ BATTLE ARENA (zero external dependencies).",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/multiplayer.test.js"
+  }
+}

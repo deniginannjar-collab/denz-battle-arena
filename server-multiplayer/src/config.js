@@ -1,0 +1,26 @@
+export const SERVER_CONFIG = Object.freeze({
+  port: Number.parseInt(process.env.MULTIPLAYER_PORT || '8787', 10),
+  allowedOrigin: process.env.ALLOWED_ORIGIN || '',
+  defaultRoomCapacity: 8,
+  minRoomCapacity: 2,
+  maxRoomCapacity: 12,
+  arenaBounds: Object.freeze({ minX: -45, maxX: 45, minZ: -45, maxZ: 45 }),
+  heartbeatTimeoutMs: 15_000,
+  heartbeatCheckIntervalMs: 5_000,
+  reconnectGraceMs: 60_000,
+  maxSeenEventIds: 1_000,
+  actionCooldownsMs: Object.freeze({
+    attack: 450,
+    skill: 2_500,
+    jump: 600,
+    defend: 300,
+    interact: 700,
+  }),
+  maxActionDistances: Object.freeze({
+    attack: 12.0,
+    skill: 15.0,
+    interact: 4.5,
+  }),
+  allowedCharacters: Object.freeze(['hero_male', 'hero_female', 'soldier_sf']),
+  allowedCameraModes: Object.freeze(['THIRD_PERSON', 'FIRST_PERSON']),
+});

@@ -2,6 +2,7 @@ package com.example.domain.model
 
 enum class StudioMenu(val label: String, val shortLabel: String) {
   DASHBOARD("Dashboard", "Studio"),
+  LOBBY("Lobby Match", "Lobby"),
   BATTLE_ARENA("Battle Arena", "Arena 3D"),
   TIKTOK_CONNECT("TikTok Connect", "TikTok"),
   PLAYERS("Players", "Players"),
@@ -18,6 +19,7 @@ enum class WorkspaceMode {
 
 enum class SessionStatus(val label: String) {
   IDLE("STANDBY"),
+  LOBBY("LOBBY"),
   ACTIVE("SESSION LIVE"),
   PAUSED("PAUSED"),
 }
@@ -49,6 +51,19 @@ enum class ArenaWeaponType(val wireId: String, val label: String) {
       entries.firstOrNull { it.wireId.equals(raw?.trim(), ignoreCase = true) }
   }
 }
+
+enum class Stance(val wireId: String, val label: String) {
+  STAND("STAND", "BERDIRI"),
+  CROUCH("CROUCH", "JONGKOK"),
+  PRONE("PRONE", "TIARAP");
+
+  companion object {
+    fun fromWireId(raw: String?): Stance =
+      entries.firstOrNull { it.wireId.equals(raw?.trim(), ignoreCase = true) } ?: STAND
+  }
+}
+
+typealias ArenaPosture = Stance
 
 enum class ArenaCharacterPreset(
   val label: String,
@@ -175,6 +190,7 @@ data class PlayerEntity(
   val name: String,
   val isHost: Boolean = false,
   val isDummy: Boolean = false,
+  val isReady: Boolean = false,
   val isVerifiedTikTok: Boolean = false,
   val hp: Int = 100,
   val maxHp: Int = 100,
@@ -264,6 +280,7 @@ data class SimVerificationItem(
 data class ArenaWorldSummary(
   val monsterHp: Int = 180,
   val monsterMaxHp: Int = 180,
+  val monsterAiState: String = "PATROL",
   val bossActive: Boolean = false,
   val bossHp: Int = 450,
   val bossMaxHp: Int = 450,
@@ -272,6 +289,11 @@ data class ArenaWorldSummary(
   val checkpointReached: Boolean = false,
   val playerSabotaged: Boolean = false,
   val nearbyTargetLabel: String = "Jelajahi Mystic Forest",
+  val ammoCurrent: Int = 12,
+  val ammoMax: Int = 12,
+  val ammoReserve: Int = 72,
+  val isReloading: Boolean = false,
+  val playerPosture: ArenaPosture = ArenaPosture.STAND,
 )
 
 data class StudioUiState(
@@ -279,6 +301,7 @@ data class StudioUiState(
   val workspaceMode: WorkspaceMode = WorkspaceMode.HOST_STUDIO,
   val sessionCode: String = "DENZ-7492",
   val joinUrl: String = "https://player.denzarena.local/join/DENZ-7492",
+  val roomCapacity: Int = 8,
   val sessionStatus: SessionStatus = SessionStatus.IDLE,
   val simulationEnabled: Boolean = true,
   val simulationRunning: Boolean = false,
@@ -288,6 +311,7 @@ data class StudioUiState(
   val cameraMode: CameraMode = CameraMode.THIRD_PERSON,
   val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
   val arenaWeapon: ArenaWeaponType = ArenaWeaponType.PISTOL,
+  val stance: Stance = Stance.STAND,
   val selectedCharacter: ArenaCharacterPreset = ArenaCharacterPreset.SOLDIER,
   val characterCelebrationTrigger: Int = 0,
   val audioVolume: Float = 0.65f,
@@ -373,6 +397,16 @@ data class StudioUiState(
 
   val onlineCount: Int
     get() = allPlayers.count { it.connectionState == PlayerConnectionState.ONLINE }
+
+  val lobbyPlayers: List<PlayerEntity>
+    get() = allPlayers
+
+  val readyPlayerCount: Int
+    get() = lobbyPlayers.count { it.isReady && it.connectionState == PlayerConnectionState.ONLINE }
+
+  val allLobbyPlayersReady: Boolean
+    get() = lobbyPlayers.isNotEmpty() &&
+      lobbyPlayers.all { it.isReady && it.connectionState == PlayerConnectionState.ONLINE }
 }
 
 fun defaultSimChecks(): List<SimVerificationItem> =

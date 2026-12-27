@@ -29,7 +29,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SportsMartialArts
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -51,6 +55,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -59,9 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.ArenaWeaponType
 import com.example.domain.model.CameraMode
 import com.example.domain.model.GraphicsQuality
 import com.example.domain.model.SessionStatus
+import com.example.domain.model.Stance
 import com.example.domain.model.StudioUiState
 import com.example.ui.StudioViewModel
 import com.example.ui.components.Arena3DWebView
@@ -79,6 +90,7 @@ import com.example.ui.theme.DenzTextSecondary
 import kotlinx.coroutines.delay
 
 private const val NOVA_COOLDOWN_SEC = 5f
+private const val GRENADE_COOLDOWN_SEC = 3.2f
 
 private tailrec fun Context.findHostActivity(): Activity? =
   when (this) {
@@ -105,6 +117,7 @@ fun BattleArenaScreen(
   var autoFireEnabled by remember { mutableStateOf(false) }
   var camZoomPreset by remember { mutableIntStateOf(1) }
   var novaCooldownSec by remember { mutableFloatStateOf(0f) }
+  var grenadeCooldownSec by remember { mutableFloatStateOf(0f) }
 
   val zoomBadges = listOf("1x", "2x", "3x")
   val zoomDists = listOf(4.6f, 6.6f, 9.2f)
@@ -124,6 +137,13 @@ fun BattleArenaScreen(
     while (novaCooldownSec > 0f) {
       delay(100L)
       novaCooldownSec = (novaCooldownSec - 0.1f).coerceAtLeast(0f)
+    }
+  }
+
+  LaunchedEffect(grenadeCooldownSec > 0f) {
+    while (grenadeCooldownSec > 0f) {
+      delay(100L)
+      grenadeCooldownSec = (grenadeCooldownSec - 0.1f).coerceAtLeast(0f)
     }
   }
 
@@ -200,7 +220,26 @@ fun BattleArenaScreen(
         }
       }
     } else {
-      Box(modifier = Modifier.fillMaxSize()) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize().onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type == KeyEventType.KeyDown) {
+              when (keyEvent.key) {
+                Key.C -> {
+                  viewModel.toggleStance(Stance.CROUCH)
+                  true
+                }
+                Key.X, Key.CtrlLeft, Key.CtrlRight, Key.Z -> {
+                  viewModel.toggleStance(Stance.PRONE)
+                  true
+                }
+                else -> false
+              }
+            } else {
+              false
+            }
+          },
+      ) {
         // Full-screen Three.js arena canvas (camera/touch area remains unobstructed)
         Arena3DWebView(
           state = state,
@@ -370,6 +409,61 @@ fun BattleArenaScreen(
             }
           }
 
+          // --- LEFT TACTICAL STANCE & ACTION PAD (Sits cleanly between Radar and Joystick) ---
+          Column(
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 148.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              TacticalActionPillButton(
+                icon = Icons.Filled.KeyboardDoubleArrowDown,
+                label = "TIARAP",
+                subLabel = "X",
+                contentDescription = "Merunduk atau Tiarap",
+                active = state.stance == Stance.PRONE,
+                accentColor = DenzEmerald,
+                onClick = { viewModel.toggleStance(Stance.PRONE) },
+                modifier = Modifier.testTag("btn_arena_prone"),
+              )
+              TacticalActionPillButton(
+                icon = Icons.Filled.MyLocation,
+                label = "JONGKOK",
+                subLabel = "C",
+                contentDescription = "Jongkok Bidik",
+                active = state.stance == Stance.CROUCH,
+                accentColor = DenzNeonCyan,
+                onClick = { viewModel.toggleStance(Stance.CROUCH) },
+                modifier = Modifier.testTag("btn_arena_crouch"),
+              )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              val hasFirearm = state.arenaWeapon != ArenaWeaponType.UNARMED
+              val ammoTag =
+                if (!hasFirearm) "--"
+                else if (state.arenaSummary.isReloading) "ISI..."
+                else "${state.arenaSummary.ammoCurrent}/${state.arenaSummary.ammoReserve}"
+              TacticalActionPillButton(
+                icon = Icons.Filled.Refresh,
+                label = "RELOAD",
+                subLabel = ammoTag,
+                contentDescription = "Reload Senjata",
+                active = state.arenaSummary.isReloading,
+                enabled = hasFirearm && !state.arenaSummary.isReloading,
+                accentColor = DenzGold,
+                onClick = { controller.triggerReload() },
+                modifier = Modifier.testTag("btn_arena_reload"),
+              )
+              TacticalActionPillButton(
+                icon = Icons.Filled.SportsMartialArts,
+                label = "MELEE",
+                contentDescription = "Serangan Jarak Dekat",
+                accentColor = Color(0xFFFF7A90),
+                onClick = { controller.triggerMelee() },
+                modifier = Modifier.testTag("btn_arena_melee"),
+              )
+            }
+          }
+
           // --- BOTTOM-LEFT: Multi-touch Virtual Joystick (lifted cleanly above compact bottom-left statusPill) ---
           VirtualJoystick(
             onMove = { x, y ->
@@ -400,7 +494,10 @@ fun BattleArenaScreen(
             TacticalHudIconButton(
               iconRes = R.drawable.ic_hud_revive,
               contentDescription = "Revive Rekan",
-              onClick = { controller.triggerRevive() },
+              onClick = {
+                viewModel.reviveActivePlayer()
+                controller.triggerRevive()
+              },
               visualSize = 44.dp,
               backingColor = Color.Black.copy(alpha = 0.35f),
               highlighted = teammateNeedsRevive,
@@ -498,11 +595,28 @@ fun BattleArenaScreen(
                   .testTag("btn_arena_defend"),
             )
 
+            // Grenade throw (48dp) neatly between AUTO and Jump
+            TacticalGrenadeButton(
+              cooldownRemainingSec = grenadeCooldownSec,
+              totalCooldownSec = GRENADE_COOLDOWN_SEC,
+              onTrigger = {
+                controller.triggerGrenade()
+                grenadeCooldownSec = GRENADE_COOLDOWN_SEC
+              },
+              modifier =
+                Modifier.align(Alignment.BottomEnd)
+                  .padding(end = 74.dp, bottom = 88.dp)
+                  .testTag("btn_arena_grenade"),
+            )
+
             // Jump (52dp) above-right of Fire with 8dp gap
             TacticalHudIconButton(
               iconRes = R.drawable.ic_hud_jump,
               contentDescription = "Lompat",
-              onClick = { controller.triggerJump() },
+              onClick = {
+                viewModel.setStance(Stance.STAND)
+                controller.triggerJump()
+              },
               visualSize = 52.dp,
               backingColor = Color.Black.copy(alpha = 0.35f),
               modifier =

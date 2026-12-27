@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -59,6 +61,9 @@ class StudioSimulationTest {
   fun viewModelCameraJoystickAttackAndSkillWork() {
     val vm = StudioViewModel()
     vm.startSession()
+    assertEquals(SessionStatus.LOBBY, vm.uiState.value.sessionStatus)
+    vm.togglePlayerReady(vm.uiState.value.hostPlayer.id)
+    assertTrue(vm.startMatchFromLobby())
     assertEquals(SessionStatus.ACTIVE, vm.uiState.value.sessionStatus)
 
     assertEquals(CameraMode.THIRD_PERSON, vm.uiState.value.cameraMode)
@@ -76,6 +81,124 @@ class StudioSimulationTest {
 
     vm.triggerSimulatedGift(GiftEventType.DRAGON_EVENT, "DeniHero")
     assertTrue(vm.uiState.value.arenaSummary.bossActive)
+  }
+
+  @Test
+  fun viewModelHandlesAmmoPostureGrenadeAndMonsterBridgeEvents() {
+    val vm = StudioViewModel()
+    vm.onArenaBridgeEvent(
+      "AMMO_STATE",
+      """{"weaponType":"rifle","current":18,"max":30,"reserve":90,"reloading":false}""",
+    )
+    assertEquals(18, vm.uiState.value.arenaSummary.ammoCurrent)
+    assertEquals(30, vm.uiState.value.arenaSummary.ammoMax)
+    assertEquals(90, vm.uiState.value.arenaSummary.ammoReserve)
+
+    vm.onArenaBridgeEvent(
+      "RELOAD_COMPLETE",
+      """{"weaponType":"rifle","current":30,"max":30,"reserve":78,"reloading":false}""",
+    )
+    assertEquals(30, vm.uiState.value.arenaSummary.ammoCurrent)
+    assertEquals(false, vm.uiState.value.arenaSummary.isReloading)
+
+    vm.onArenaBridgeEvent("POSTURE_CHANGED", """{"posture":"PRONE"}""")
+    assertEquals(com.example.domain.model.ArenaPosture.PRONE, vm.uiState.value.arenaSummary.playerPosture)
+
+    val beforeMonHp = vm.uiState.value.arenaSummary.monsterHp
+    vm.onArenaBridgeEvent("GRENADE_EXPLODED", """{"hitMonster":true,"damage":55,"distance":1.2}""")
+    assertEquals(beforeMonHp - 55, vm.uiState.value.arenaSummary.monsterHp)
+
+    vm.onArenaBridgeEvent("MONSTER_ROAR", """{"distance":7.5}""")
+    assertEquals("ROAR", vm.uiState.value.arenaSummary.monsterAiState)
+
+    val beforePlayerHp = vm.uiState.value.hostPlayer.hp
+    vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":14,"blocked":false}""")
+    assertEquals(beforePlayerHp - 14, vm.uiState.value.hostPlayer.hp)
+
+    vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":200,"blocked":false}""")
+    vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":200,"blocked":false}""")
+    vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":200,"blocked":false}""")
+    vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":200,"blocked":false}""")
+    assertEquals(0, vm.uiState.value.hostPlayer.hp)
+
+    vm.reviveActivePlayer()
+    assertTrue(vm.uiState.value.hostPlayer.hp > 0)
+    assertEquals(com.example.domain.model.ArenaPosture.STAND, vm.uiState.value.arenaSummary.playerPosture)
+  }
+
+  @Test
+  fun allTwentyModelsAndModularArenaScriptsResolveWithExactNamesAndZeroLegacyRefs() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    val expectedGlbs = listOf(
+      "rifle_kneel_aim.glb",
+      "rifle_aim_walk.glb",
+      "rifle_run.glb",
+      "rifle_fire.glb",
+      "rifle_reload.glb",
+      "pistol_fire.glb",
+      "grenade_throw.glb",
+      "prone_idle.glb",
+      "crawl_forward.glb",
+      "hit_react.glb",
+      "death_kneel_right.glb",
+      "melee_dagger_combo.glb",
+      "melee_sword_slash.glb",
+      "monster_claw_swipe.glb",
+      "monster_roar.glb",
+      "monster_zombie_walk.glb",
+      "hero_male.glb",
+      "soldier_sf.glb",
+      "Meshy_AI_soldier_sf_20261226_animate.glb",
+      "avatar_brag_claps.glb",
+    )
+
+    expectedGlbs.forEach { fileName ->
+      val resp = com.example.engine.ArenaWebAssetResolver.resolve(
+        context,
+        android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/$fileName"),
+      )
+      assertEquals("200 OK expected for $fileName", 200, resp?.statusCode)
+      assertEquals("GLB mime expected for $fileName", "model/gltf-binary", resp?.mimeType)
+      val bytes = resp?.data?.readBytes() ?: ByteArray(0)
+      assertTrue("$fileName must be non-empty glTF binary", bytes.size > 10_000)
+      assertEquals('g'.code.toByte(), bytes[0])
+      assertEquals('l'.code.toByte(), bytes[1])
+      assertEquals('T'.code.toByte(), bytes[2])
+      assertEquals('F'.code.toByte(), bytes[3])
+    }
+
+    listOf("anim_retarget.js", "grenade_fx.js", "monster_ai.js", "three_poc.js").forEach { jsFile ->
+      val jsResp = com.example.engine.ArenaWebAssetResolver.resolve(
+        context,
+        android.net.Uri.parse("https://appassets.androidplatform.net/assets/arena/$jsFile"),
+      )
+      assertEquals("200 OK expected for $jsFile", 200, jsResp?.statusCode)
+      assertEquals("application/javascript", jsResp?.mimeType)
+    }
+
+    val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    val monsterJs = context.assets.open("arena/monster_ai.js").bufferedReader().use { it.readText() }
+    val combinedCode = pocJs + "\n" + monsterJs
+
+    assertTrue(!combinedCode.contains("Cosindra", ignoreCase = true))
+    assertTrue(!combinedCode.contains(".fbx", ignoreCase = true))
+    expectedGlbs.forEach { fileName ->
+      assertTrue("Exact GLB reference missing: $fileName", combinedCode.contains(fileName))
+    }
+    listOf(
+      "triggerReload",
+      "triggerGrenade",
+      "toggleProne",
+      "toggleCrouchAim",
+      "triggerMelee",
+      "death_kneel_right",
+      "GRENADE_EXPLODED",
+      "MONSTER_ROAR",
+      "MONSTER_ATTACK_PLAYER",
+    ).forEach { hook ->
+      assertTrue("Missing hook $hook", pocJs.contains(hook))
+    }
   }
 
   @Test
@@ -430,6 +553,11 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("btn_arena_skill").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_defend").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_prone").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_crouch").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_reload").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_melee").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_arena_grenade").assertIsDisplayed()
 
     // Weapon slot switching (full SHOTGUN label, compact horizontal BottomCenter bar clear of Joystick & Fire/Jump cluster)
     composeRule.onNodeWithText("SHOTGUN").assertIsDisplayed()
@@ -444,6 +572,11 @@ class ArenaLandscapeUiTest {
     val novaBounds = composeRule.onNodeWithTag("btn_arena_skill").fetchSemanticsNode().boundsInRoot
     val medkitBounds = composeRule.onNodeWithTag("btn_use_elixir").fetchSemanticsNode().boundsInRoot
     val endBounds = composeRule.onNodeWithTag("arena_exit_to_studio").fetchSemanticsNode().boundsInRoot
+    val radarBounds = composeRule.onNodeWithTag("arena_hud_radar").fetchSemanticsNode().boundsInRoot
+    val proneBounds = composeRule.onNodeWithTag("btn_arena_prone").fetchSemanticsNode().boundsInRoot
+    val reloadBounds = composeRule.onNodeWithTag("btn_arena_reload").fetchSemanticsNode().boundsInRoot
+    val meleeBounds = composeRule.onNodeWithTag("btn_arena_melee").fetchSemanticsNode().boundsInRoot
+    val grenadeBounds = composeRule.onNodeWithTag("btn_arena_grenade").fetchSemanticsNode().boundsInRoot
     assertTrue("Top-right controls must fit without clipping", endBounds.right <= 801f)
     assertTrue("Weapon slots should align in one horizontal row", kotlin.math.abs(pistolBounds.top - unarmedBounds.top) < 2f)
     assertTrue(
@@ -459,12 +592,26 @@ class ArenaLandscapeUiTest {
     assertTrue("Nova must sit left of Defend", novaBounds.right <= defendBounds.left + 2f)
     assertTrue("Jump must sit above Fire", jumpBounds.bottom <= fireBounds.top + 2f)
     assertTrue("Fire button must be larger than Defend", fireBounds.width > defendBounds.width)
+    assertTrue("Left tactical pad must sit between Radar and Joystick", proneBounds.top >= radarBounds.bottom - 2f && reloadBounds.bottom <= joyBounds.top + 2f)
+    assertTrue("Left tactical pad must clear bottom-center weapon slots", meleeBounds.right <= pistolBounds.left + 2f)
+    assertTrue("Grenade button must sit left of Jump and above Fire", grenadeBounds.right <= jumpBounds.left + 2f && grenadeBounds.bottom <= fireBounds.top + 2f)
 
     assertEquals(com.example.domain.model.ArenaWeaponType.PISTOL, vm.uiState.value.arenaWeapon)
     composeRule.onNodeWithTag("arena_weapon_slot_rifle").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
     composeRule.onNodeWithTag("arena_weapon_slot_none").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
+
+    // Stance controls: JONGKOK (CROUCH) & TIARAP (PRONE) + Jump reset to STAND
+    composeRule.onNodeWithText("JONGKOK").assertIsDisplayed()
+    composeRule.onNodeWithText("TIARAP").assertIsDisplayed()
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+    composeRule.onNodeWithTag("btn_arena_crouch").performClick()
+    assertEquals(com.example.domain.model.Stance.CROUCH, vm.uiState.value.stance)
+    composeRule.onNodeWithTag("btn_arena_prone").performClick()
+    assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.stance)
+    composeRule.onNodeWithTag("btn_arena_jump").performClick()
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
 
     // Camera switch & zoom
     composeRule.onNodeWithTag("arena_camera_switch").performClick()
@@ -546,6 +693,63 @@ class ArenaLandscapeUiTest {
     assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
     vm.triggerSimulatedGift(GiftEventType.DRAGON_EVENT, "DeniHero")
     assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
+  }
+
+  @Test
+  fun stanceControlTogglesResetsOnDeathAndResetAndWiresKeyboardAndThreeJs() {
+    val vm = StudioViewModel()
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.arenaSummary.playerPosture)
+
+    // Toggle CROUCH on/off and transition directly CROUCH <-> PRONE
+    vm.toggleStance(com.example.domain.model.Stance.CROUCH)
+    assertEquals(com.example.domain.model.Stance.CROUCH, vm.uiState.value.stance)
+    vm.toggleStance(com.example.domain.model.Stance.CROUCH)
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+    vm.toggleStance(com.example.domain.model.Stance.PRONE)
+    assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.stance)
+    assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.arenaSummary.playerPosture)
+
+    // Death (HP == 0 / death_kneel_right) resets stance safely back to STAND and blocks non-STAND while dead
+    repeat(4) {
+      vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":35,"blocked":false}""")
+    }
+    assertEquals(0, vm.uiState.value.hostPlayer.hp)
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.arenaSummary.playerPosture)
+    vm.setStance(com.example.domain.model.Stance.CROUCH)
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+
+    // Revive -> PRONE -> resetSimulation resets back to STAND
+    vm.reviveActivePlayer()
+    vm.setStance(com.example.domain.model.Stance.PRONE)
+    assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.stance)
+    vm.resetSimulation()
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+
+    // End session resets back to STAND
+    vm.setStance(com.example.domain.model.Stance.CROUCH)
+    assertEquals(com.example.domain.model.Stance.CROUCH, vm.uiState.value.stance)
+    vm.endSession()
+    assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
+
+    // Three.js loader/controller checks: setStance API, keyboard shortcuts, 0.12-0.18s crossfades, clips & camera lerp
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue(pocJs.contains("setStance(stance)"))
+    assertTrue(pocJs.contains("getStance()"))
+    assertTrue(pocJs.contains("KeyC"))
+    assertTrue(pocJs.contains("KeyX"))
+    assertTrue(pocJs.contains("ControlLeft"))
+    assertTrue(pocJs.contains("rifle_kneel_aim.glb"))
+    assertTrue(pocJs.contains("prone_idle.glb"))
+    assertTrue(pocJs.contains("crawl_forward.glb"))
+    assertTrue(pocJs.contains("stanceCamYOffset"))
+    assertTrue(pocJs.contains("stanceLookY"))
+    assertTrue(pocJs.contains("stanceFppEyeY"))
+    assertTrue(pocJs.contains("playHeroAnimation(crawlKey, 0.14"))
+    assertTrue(pocJs.contains("playHeroAnimation(proneKey, 0.16"))
+    assertTrue(pocJs.contains("playHeroAnimation(kneelKey, 0.15"))
   }
 }
 
@@ -714,13 +918,22 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithTag("btn_simulation_toggle").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_open_arena_3d").assertIsDisplayed()
 
-    // Active weapon panel: 4 horizontal buttons (PISTOL, RIFLE, SHOTGUN, GANTI)
+    // Active weapon panel: 3 visual/empty cards without weapon-name labels + GANTI button
     composeRule.onNodeWithTag("studio_dashboard_list").performScrollToNode(hasTestTag("weapon_card_rifle"))
     composeRule.onNodeWithTag("weapon_card_pistol").assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_thumb_pistol", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_thumb_rifle", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_empty_shotgun", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithText("SLOT KOSONG", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithText("PISTOL", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithText("RIFLE", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithText("SHOTGUN", useUnmergedTree = true).assertDoesNotExist()
+
     composeRule.onNodeWithTag("weapon_card_rifle").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
+    // Empty shotgun folder must stay unselectable
     composeRule.onNodeWithTag("weapon_card_shotgun").performClick()
-    assertEquals(com.example.domain.model.ArenaWeaponType.SHOTGUN, vm.uiState.value.arenaWeapon)
+    assertEquals(com.example.domain.model.ArenaWeaponType.RIFLE, vm.uiState.value.arenaWeapon)
     composeRule.onNodeWithTag("btn_cycle_weapon_panel").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
 
@@ -802,6 +1015,161 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue(previewJs.contains("THUMBNAIL"))
     assertTrue(previewJs.contains("triggerCelebration"))
     assertTrue(previewJs.contains("returnToIdle"))
+  }
+
+  @Test
+  fun weaponThumbnailAssetResolutionAndStudioCacheAreZeroLag() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    val pistolAsset = com.example.ui.studio.resolveWeaponModelAssetPath(
+      context,
+      com.example.domain.model.ArenaWeaponType.PISTOL,
+    )
+    val rifleAsset = com.example.ui.studio.resolveWeaponModelAssetPath(
+      context,
+      com.example.domain.model.ArenaWeaponType.RIFLE,
+    )
+    val shotgunAsset = com.example.ui.studio.resolveWeaponModelAssetPath(
+      context,
+      com.example.domain.model.ArenaWeaponType.SHOTGUN,
+    )
+
+    assertEquals("models/weapons/pistol/weapon_pistol.glb", pistolAsset)
+    assertEquals("models/weapons/rifle/rifle_hk416.glb", rifleAsset)
+    assertEquals(null, shotgunAsset)
+
+    val previewJs = context.assets.open("arena/studio_preview.js").bufferedReader().use { it.readText() }
+    assertTrue(previewJs.contains("renderWeaponThumbnails"))
+    assertTrue(previewJs.contains("WEAPON_THUMBNAIL"))
+    assertTrue(previewJs.contains("weaponThumbCache"))
+
+    val threePocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue("three_poc.js must remain untouched by studio thumbnail snapshot work", !threePocJs.contains("renderWeaponThumbnails"))
+  }
+
+  @Test
+  fun lobbyFlowRequiresAllPlayersReadyBeforeHostCanStartMatch() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        DenzLiveStudioApp(viewModel = vm, showIntroOnLaunch = false)
+      }
+    }
+
+    // Pressing START on Dashboard opens Lobby instead of starting match immediately
+    composeRule.onNodeWithTag("btn_start_session").performClick()
+    composeRule.waitForIdle()
+
+    assertEquals(SessionStatus.LOBBY, vm.uiState.value.sessionStatus)
+    assertEquals(com.example.domain.model.StudioMenu.LOBBY, vm.uiState.value.currentMenu)
+    composeRule.onNodeWithTag("studio_lobby_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_lobby_start_match").assertIsNotEnabled()
+    assertEquals(false, vm.startMatchFromLobby())
+
+    // Host marks Ready -> 1/1 Ready (enabled before any guest joins)
+    composeRule.onNodeWithTag("btn_lobby_ready_host").performClick()
+    assertTrue(vm.uiState.value.hostPlayer.isReady)
+    composeRule.onNodeWithTag("btn_lobby_start_match").assertIsEnabled()
+
+    // Join a Web Player -> defaults to unready -> Host START MATCH is disabled again (1/2)
+    vm.joinParticipantSession(
+      rawName = "PemainWeb01",
+      sessionCodeInput = vm.uiState.value.sessionCode,
+      appearance = com.example.domain.model.CharacterAppearance(),
+    )
+    composeRule.waitForIdle()
+    assertEquals(1, vm.uiState.value.readyPlayerCount)
+    assertEquals(2, vm.uiState.value.lobbyPlayers.size)
+    assertEquals(false, vm.uiState.value.allLobbyPlayersReady)
+    composeRule.onNodeWithTag("btn_lobby_start_match").assertIsNotEnabled()
+
+    // Web Player switches to PLAYER_PORTAL while session is LOBBY -> sees waiting lobby & toggles Ready
+    vm.setWorkspaceMode(com.example.domain.model.WorkspaceMode.PLAYER_PORTAL)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("player_lobby_waiting_screen").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_player_ready_toggle").performClick()
+    assertTrue(vm.uiState.value.participantPlayer.isReady)
+    assertTrue(vm.uiState.value.allLobbyPlayersReady)
+
+    // Back in Host Studio, START MATCH is enabled and launches ACTIVE match
+    vm.setWorkspaceMode(com.example.domain.model.WorkspaceMode.HOST_STUDIO)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("btn_lobby_start_match").assertIsEnabled()
+    composeRule.onNodeWithTag("btn_lobby_start_match").performClick()
+    composeRule.waitForIdle()
+
+    assertEquals(SessionStatus.ACTIVE, vm.uiState.value.sessionStatus)
+    assertEquals(com.example.domain.model.StudioMenu.BATTLE_ARENA, vm.uiState.value.currentMenu)
+  }
+
+  @Test
+  fun lobbyMysticForestStageEmptySlotsRoomSettingsAndTabPersistence() {
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        DenzLiveStudioApp(viewModel = vm, showIntroOnLaunch = false)
+      }
+    }
+
+    composeRule.onNodeWithTag("btn_start_session").performClick()
+    composeRule.waitForIdle()
+
+    // 1. Header & Room Info
+    composeRule.onNodeWithText("DENZ BATTLE ARENA - LOBBY PERMAINAN").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_room_code_text").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_lobby_copy_code").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_capacity_label").assertIsDisplayed()
+    composeRule.onNodeWithText("KAPASITAS: 1 / 8 PEMAIN").assertIsDisplayed()
+
+    // 2. Stage Arena Mystic Forest: Host center + empty slots (no hardcoded fake player names)
+    composeRule.onNodeWithTag("lobby_arena_stage").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_stage_slot_host").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_stage_slot_1").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_stage_slot_2").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_stage_slot_3").assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_stage_slot_4").assertIsDisplayed()
+    composeRule.onNodeWithText("Rizal_Gamer", substring = true).assertDoesNotExist()
+    composeRule.onNodeWithText("Andi_Denz", substring = true).assertDoesNotExist()
+
+    // 3. Loadout Senjata Aktif & TikTok optional/unconnected status
+    composeRule.onNodeWithTag("panel_lobby_weapon_loadout").assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_thumb_pistol", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_thumb_rifle", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("weapon_empty_shotgun", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("lobby_tiktok_status_bar").assertIsDisplayed()
+    composeRule.onNodeWithText("TIKTOK LIVE: BELUM TERHUBUNG", substring = true).assertIsDisplayed()
+
+    // 4. Mark Host ready, adjust room capacity via Room Settings, switch tab & return -> state preserved
+    composeRule.onNodeWithTag("btn_lobby_ready_host").performClick()
+    assertTrue(vm.uiState.value.hostPlayer.isReady)
+
+    composeRule.onNodeWithTag("btn_lobby_room_settings").performClick()
+    composeRule.onNodeWithTag("dialog_room_settings").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_room_cap_10").performClick()
+    assertEquals(10, vm.uiState.value.roomCapacity)
+    composeRule.onNodeWithText("Tutup").performClick()
+    composeRule.onNodeWithText("KAPASITAS: 1 / 10 PEMAIN").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("compact_menu_tiktok_connect").performClick()
+    composeRule.waitForIdle()
+    assertTrue(vm.uiState.value.hostPlayer.isReady)
+    assertEquals(10, vm.uiState.value.roomCapacity)
+
+    vm.openLobby()
+    composeRule.waitForIdle()
+    assertTrue(vm.uiState.value.hostPlayer.isReady)
+    assertEquals(10, vm.uiState.value.roomCapacity)
+
+    // 5. With 7 players (Simulation + Host), rows 5+ scroll cleanly inside lobby_player_list above LOADOUT SENJATA AKTIF
+    vm.startSimulation()
+    composeRule.waitForIdle()
+    val listBounds = composeRule.onNodeWithTag("lobby_player_list").fetchSemanticsNode().boundsInRoot
+    val loadoutBounds = composeRule.onNodeWithTag("panel_lobby_weapon_loadout").fetchSemanticsNode().boundsInRoot
+    assertTrue("Player list must stay strictly above LOADOUT SENJATA AKTIF", listBounds.bottom <= loadoutBounds.top + 2f)
+
+    composeRule.onNodeWithTag("lobby_player_list").performScrollToNode(hasTestTag("btn_lobby_invite"))
+    composeRule.onNodeWithTag("btn_lobby_invite").assertIsDisplayed()
+    vm.stopSimulation()
   }
 }
 

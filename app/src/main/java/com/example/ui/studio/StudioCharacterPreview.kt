@@ -66,10 +66,37 @@ import com.example.ui.components.characterAccentColor
 import com.example.ui.components.characterPortraitColorFilter
 import com.example.ui.theme.DenzGold
 import com.example.ui.theme.SpaceGroteskFontFamily
+import android.content.Context
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.example.domain.model.ArenaWeaponType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
+
+object StudioPreviewThumbnailCache {
+  var soldierPortrait: ImageBitmap? = null
+  private val weaponThumbnails = mutableStateMapOf<String, ImageBitmap>()
+
+  fun getWeaponThumbnail(wireId: String): ImageBitmap? = weaponThumbnails[wireId]
+
+  fun putWeaponThumbnail(wireId: String, bitmap: ImageBitmap) {
+    weaponThumbnails[wireId] = bitmap
+  }
+}
+
+fun resolveWeaponModelAssetPath(context: Context, weapon: ArenaWeaponType): String? {
+  if (weapon == ArenaWeaponType.UNARMED) return null
+  val folder = "models/weapons/${weapon.wireId}"
+  val files = runCatching { context.assets.list(folder) }.getOrNull() ?: return null
+  val glb =
+    files.firstOrNull { name ->
+      name.endsWith(".glb", ignoreCase = true) || name.endsWith(".gltf", ignoreCase = true)
+    } ?: return null
+  return "$folder/$glb"
+}
 
 /**
  * Top Studio character showcase stage layered over bg_studio_forest.jpg.
@@ -154,6 +181,32 @@ fun StudioCharacterPreviewStage(
       append(")")
     }
     webViewRef?.evaluateJavascript(js, null)
+  }
+
+  // Trigger one-shot offline 2D thumbnail rendering for populated weapon folders (cached, zero per-frame load)
+  val context = androidx.compose.ui.platform.LocalContext.current
+  LaunchedEffect(webPageLoaded) {
+    if (!webPageLoaded || webViewRef == null || web3DFailed) return@LaunchedEffect
+    val pendingPayload = JSONArray()
+    listOf(ArenaWeaponType.PISTOL, ArenaWeaponType.RIFLE, ArenaWeaponType.SHOTGUN).forEach { weapon ->
+      if (StudioPreviewThumbnailCache.getWeaponThumbnail(weapon.wireId) == null) {
+        val assetPath = resolveWeaponModelAssetPath(context, weapon)
+        if (assetPath != null) {
+          pendingPayload.put(
+            JSONObject().apply {
+              put("wireId", weapon.wireId)
+              put("modelPath", assetPath)
+            }
+          )
+        }
+      }
+    }
+    if (pendingPayload.length() > 0) {
+      webViewRef?.evaluateJavascript(
+        "window.DenzStudioPreview && window.DenzStudioPreview.renderWeaponThumbnails && window.DenzStudioPreview.renderWeaponThumbnails($pendingPayload)",
+        null,
+      )
+    }
   }
 
   DisposableEffect(Unit) {
@@ -289,7 +342,25 @@ fun StudioCharacterPreviewStage(
                             val bytes = android.util.Base64.decode(dataUrl.substring(commaIdx + 1), android.util.Base64.DEFAULT)
                             val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             if (bmp != null) {
-                              latestOnThumbnailReady(latestPreset, bmp.asImageBitmap())
+                              val img = bmp.asImageBitmap()
+                              if (latestPreset == ArenaCharacterPreset.SOLDIER) {
+                                StudioPreviewThumbnailCache.soldierPortrait = img
+                              }
+                              latestOnThumbnailReady(latestPreset, img)
+                            }
+                          }
+                        }
+                      }
+                      "WEAPON_THUMBNAIL" -> {
+                        val wireId = json?.optString("wireId").orEmpty()
+                        val dataUrl = json?.optString("dataUrl").orEmpty()
+                        val commaIdx = dataUrl.indexOf(',')
+                        if (wireId.isNotBlank() && commaIdx > 0 && commaIdx + 1 < dataUrl.length) {
+                          runCatching {
+                            val bytes = android.util.Base64.decode(dataUrl.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+                            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bmp != null) {
+                              StudioPreviewThumbnailCache.putWeaponThumbnail(wireId, bmp.asImageBitmap())
                             }
                           }
                         }

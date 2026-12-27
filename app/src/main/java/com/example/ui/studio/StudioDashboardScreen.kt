@@ -107,8 +107,35 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
+
 private val StatusCyanAccent = Color(0xFF4FD8F7)
 private val StatusCoralAccent = Color(0xFFFF6B72)
+
+private fun thumbnailBrightnessContrastFilter(
+  contrast: Float = 1.12f,
+  brightness: Float = 14f,
+): ColorFilter {
+  val translate = (1f - contrast) * 128f + brightness
+  val matrix =
+    ColorMatrix(
+      floatArrayOf(
+        contrast, 0f, 0f, 0f, translate,
+        0f, contrast, 0f, 0f, translate,
+        0f, 0f, contrast, 0f, translate,
+        0f, 0f, 0f, 1f, 0f,
+      )
+    )
+  return ColorFilter.colorMatrix(matrix)
+}
 
 @Composable
 fun StudioDashboardScreen(
@@ -119,7 +146,7 @@ fun StudioDashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  var capturedSoldierThumb by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+  var capturedSoldierThumb by remember { mutableStateOf(StudioPreviewThumbnailCache.soldierPortrait) }
 
   BoxWithConstraints(
     modifier =
@@ -339,12 +366,12 @@ fun StudioDashboardScreen(
         }
       }
 
-      // 4. Panel "SENJATA AKTIF" — 1 horizontal row: PISTOL, RIFLE, SHOTGUN, GANTI
+      // 4. Panel "SENJATA AKTIF" — 1 horizontal row: cached 2D/GLB thumbnails (pistol, rifle), SLOT KOSONG (shotgun), GANTI
       item {
         ActiveWeaponPanel(
           activeWeapon = state.arenaWeapon,
           onSelectWeapon = { viewModel.setArenaWeapon(it) },
-          onCycleWeapon = { viewModel.cycleArenaWeapon() },
+          onCycleWeapon = { available -> viewModel.cycleAvailableArenaWeapon(available) },
         )
       }
 
@@ -680,6 +707,7 @@ private fun CharacterSelectorPanel(
                     },
               )
 
+              val portraitLiftFilter = remember { thumbnailBrightnessContrastFilter(contrast = 1.08f, brightness = 10f) }
               Box(
                 modifier =
                   Modifier.fillMaxSize()
@@ -687,37 +715,39 @@ private fun CharacterSelectorPanel(
                     .clip(RoundedCornerShape(6.dp))
                     .background(
                       Brush.verticalGradient(
-                        listOf(Color(0xFF152520), Color(0xFF07110E))
+                        listOf(Color(0xFF395048), Color(0xFF23352F))
                       )
                     )
                     .testTag("char_thumb_${preset.name.lowercase()}"),
                 contentAlignment = Alignment.Center,
               ) {
+                // Soft rim-light halo behind character silhouette (no dark scrim over portrait)
+                Box(
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .background(
+                        Brush.radialGradient(
+                          listOf(Color(0x66A9E4CE), Color(0x1E69A590), Color.Transparent)
+                        )
+                      ),
+                )
                 if (activeThumbnail != null) {
                   Image(
                     bitmap = activeThumbnail,
                     contentDescription = "Thumbnail 3D ${preset.label} (${preset.modelFileName})",
                     contentScale = ContentScale.Crop,
+                    colorFilter = portraitLiftFilter,
                     modifier = Modifier.fillMaxSize(),
                   )
                 } else {
-                  // Sleek neutral dark-tactical stand-in while live 3D soldier_sf.glb snapshot renders
+                  // Sleek bright tactical stand-in while live 3D soldier_sf.glb snapshot renders
                   Icon(
                     imageVector = Icons.Filled.Person,
                     contentDescription = "Memuat preview 3D ${preset.label}",
-                    tint = DenzEmerald.copy(alpha = 0.65f),
+                    tint = Color(0xFFBDF2DF),
                     modifier = Modifier.size(28.dp).padding(bottom = 10.dp),
                   )
                 }
-                Box(
-                  modifier =
-                    Modifier.fillMaxSize()
-                      .background(
-                        Brush.verticalGradient(
-                          listOf(Color.Transparent, Color.Transparent, Color(0xC8050C0A))
-                        )
-                      ),
-                )
               }
 
               Box(
@@ -750,10 +780,14 @@ private fun CharacterSelectorPanel(
 
               Text(
                 text = preset.label.uppercase(),
-                fontFamily = SpaceGroteskFontFamily,
-                fontSize = if (compactCards) 7.0.sp else 8.1.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
+                style =
+                  androidx.compose.ui.text.TextStyle(
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = if (compactCards) 7.0.sp else 8.1.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    shadow = Shadow(color = Color(0xE6040A08), offset = Offset(0f, 1.5f), blurRadius = 4f),
+                  ),
                 maxLines = 1,
                 softWrap = false,
                 modifier =
@@ -822,13 +856,8 @@ private fun CharacterSelectorPanel(
 private fun ActiveWeaponPanel(
   activeWeapon: ArenaWeaponType,
   onSelectWeapon: (ArenaWeaponType) -> Unit,
-  onCycleWeapon: () -> Unit,
+  onCycleWeapon: (List<ArenaWeaponType>) -> Unit,
 ) {
-  val primaryWeapons = listOf(
-    ArenaWeaponType.PISTOL,
-    ArenaWeaponType.RIFLE,
-    ArenaWeaponType.SHOTGUN,
-  )
   Surface(
     shape = RoundedCornerShape(14.dp),
     color = Color(0xC90D1A16),
@@ -866,78 +895,354 @@ private fun ActiveWeaponPanel(
 
       Spacer(Modifier.height(7.dp))
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+      WeaponLoadoutCardsRow(
+        activeWeapon = activeWeapon,
+        onSelectWeapon = onSelectWeapon,
+        onCycleWeapon = onCycleWeapon,
+        showCycleButton = true,
+      )
+    }
+  }
+}
+
+@Composable
+internal fun WeaponLoadoutCardsRow(
+  activeWeapon: ArenaWeaponType,
+  onSelectWeapon: (ArenaWeaponType) -> Unit,
+  onCycleWeapon: (List<ArenaWeaponType>) -> Unit,
+  showCycleButton: Boolean = true,
+  cardHeight: androidx.compose.ui.unit.Dp = 64.dp,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val primaryWeapons = listOf(
+    ArenaWeaponType.PISTOL,
+    ArenaWeaponType.RIFLE,
+    ArenaWeaponType.SHOTGUN,
+  )
+  val modelPathsByWeapon =
+    remember(context) {
+      primaryWeapons.associateWith { resolveWeaponModelAssetPath(context, it) }
+    }
+  val availableWeapons =
+    remember(modelPathsByWeapon) {
+      primaryWeapons.filter { modelPathsByWeapon[it] != null }
+    }
+
+  Row(
+    modifier = modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    primaryWeapons.forEach { weapon ->
+      val hasModel = modelPathsByWeapon[weapon] != null
+      val selected = hasModel && weapon == activeWeapon
+      val cachedThumb = if (hasModel) StudioPreviewThumbnailCache.getWeaponThumbnail(weapon.wireId) else null
+
+      Box(
+        modifier =
+          Modifier.weight(1f)
+            .height(cardHeight)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics {
+              contentDescription =
+                if (hasModel) "Slot senjata ${weapon.label}"
+                else "Slot senjata ${weapon.label} kosong"
+              role = Role.Button
+            }
+            .testTag("weapon_card_${weapon.wireId}")
+            .clickable(enabled = hasModel) { onSelectWeapon(weapon) },
       ) {
-        primaryWeapons.forEach { weapon ->
-          val selected = weapon == activeWeapon
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (selected) Color(0xE622281C) else Color(0xB80A1512),
-            border = BorderStroke(
-              width = if (selected) 1.5.dp else 1.dp,
-              color = if (selected) DenzBronzeBright else Color(0xFF3E4F47),
-            ),
+        if (hasModel) {
+          if (selected) {
+            Image(
+              painter = painterResource(id = R.drawable.bg_card_gold_corners),
+              contentDescription = null,
+              contentScale = ContentScale.FillBounds,
+              modifier =
+                Modifier.fillMaxSize()
+                  .graphicsLayer {
+                    scaleX = 1.17f
+                    scaleY = 1.37f
+                  },
+            )
+          }
+
+          val weaponLiftFilter = remember { thumbnailBrightnessContrastFilter(contrast = 1.12f, brightness = 16f) }
+          Box(
             modifier =
-              Modifier.weight(1f)
-                .height(48.dp)
-                .testTag("weapon_card_${weapon.wireId}")
-                .clickable { onSelectWeapon(weapon) },
+              Modifier.fillMaxSize()
+                .padding(if (selected) 3.dp else 0.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                  Brush.verticalGradient(
+                    if (selected) listOf(Color(0xFF3E564E), Color(0xFF283B35))
+                    else listOf(Color(0xFF334942), Color(0xFF20302B))
+                  )
+                )
+                .border(
+                  width = if (selected) 1.4.dp else 1.dp,
+                  color = if (selected) DenzBronzeBright else Color(0xFF566E64),
+                  shape = RoundedCornerShape(8.dp),
+                )
+                .testTag("weapon_thumb_${weapon.wireId}"),
+            contentAlignment = Alignment.Center,
           ) {
+            // Soft silver-emerald radial rim light behind the weapon (no dark scrim/tint overlay)
             Box(
-              modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = weapon.label.uppercase(),
-                fontFamily = SpaceGroteskFontFamily,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) DenzBronzeBright else DenzTextSecondary,
-                maxLines = 1,
-                softWrap = false,
+              modifier =
+                Modifier.fillMaxSize()
+                  .background(
+                    Brush.radialGradient(
+                      colors =
+                        if (selected) {
+                          listOf(Color(0x88D7F2E7), Color(0x3888C2AE), Color.Transparent)
+                        } else {
+                          listOf(Color(0x70BDDCD1), Color(0x2878A897), Color.Transparent)
+                        }
+                    )
+                  ),
+            )
+            if (cachedThumb != null) {
+              Image(
+                bitmap = cachedThumb,
+                contentDescription = "Preview 3D ${weapon.label}",
+                contentScale = ContentScale.Crop,
+                colorFilter = weaponLiftFilter,
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              WeaponOfflineVectorPreview(
+                weapon = weapon,
+                highlighted = selected,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 10.dp),
               )
             }
           }
-        }
 
-        // Small square gear button "GANTI" on the far right
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = Color(0xB80A1512),
-          border = BorderStroke(1.dp, Color(0xFF495A52)),
-          modifier =
-            Modifier.width(56.dp)
-              .height(48.dp)
-              .testTag("btn_cycle_weapon_panel")
-              .clickable { onCycleWeapon() },
-        ) {
+          if (selected) {
+            Box(
+              modifier =
+                Modifier.align(Alignment.TopEnd)
+                  .padding(4.dp)
+                  .size(15.dp)
+                  .clip(CircleShape)
+                  .background(DenzEmerald)
+                  .testTag("weapon_check_${weapon.wireId}"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "Senjata Aktif",
+                tint = Color(0xFF07140F),
+                modifier = Modifier.size(10.dp),
+              )
+            }
+          }
+        } else {
+          // Empty folder slot (e.g. shotgun/ with .gitkeep only) — matches empty character slots
+          Image(
+            painter = painterResource(id = R.drawable.bg_card_karakter_inactive),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier =
+              Modifier.fillMaxSize()
+                .graphicsLayer {
+                  scaleX = 1.21f
+                  scaleY = 1.21f
+                  alpha = 0.85f
+                },
+          )
           Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
+            modifier =
+              Modifier.fillMaxSize()
+                .border(1.dp, Color(0xFF33433C), RoundedCornerShape(10.dp))
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .testTag("weapon_empty_${weapon.wireId}"),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
           ) {
             Icon(
-              imageVector = Icons.Filled.Settings,
-              contentDescription = "Ganti Senjata",
-              tint = DenzTextSecondary,
-              modifier = Modifier.size(16.dp),
+              imageVector = Icons.Filled.FolderOpen,
+              contentDescription = "Slot Kosong",
+              tint = Color(0xFF9EB0AA),
+              modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-              text = "GANTI",
+              text = "SLOT KOSONG",
               fontFamily = SpaceGroteskFontFamily,
-              fontSize = 7.8.sp,
+              fontSize = 6.8.sp,
               fontWeight = FontWeight.Bold,
-              color = DenzTextSecondary,
+              color = Color(0xFF96ABA4),
               maxLines = 1,
               softWrap = false,
             )
           }
         }
       }
+    }
+
+    if (showCycleButton) {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xB80A1512),
+        border = BorderStroke(1.dp, Color(0xFF495A52)),
+        modifier =
+          Modifier.width(56.dp)
+            .height(cardHeight)
+            .testTag("btn_cycle_weapon_panel")
+            .clickable { onCycleWeapon(availableWeapons) },
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.Center,
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Settings,
+            contentDescription = "Ganti Senjata",
+            tint = DenzTextSecondary,
+            modifier = Modifier.size(17.dp),
+          )
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = "GANTI",
+            fontFamily = SpaceGroteskFontFamily,
+            fontSize = 7.8.sp,
+            fontWeight = FontWeight.Bold,
+            color = DenzTextSecondary,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WeaponOfflineVectorPreview(
+  weapon: ArenaWeaponType,
+  highlighted: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val bodyColor = if (highlighted) Color(0xFFEFF6F3) else Color(0xFFD5E4DF)
+  val detailColor = if (highlighted) Color(0xFF9EB5AD) else Color(0xFF839C93)
+  val rimOutlineColor = Color(0x99FFFFFF)
+  val accentColor = if (highlighted) DenzGold else Color(0xFF6EF5C4)
+  androidx.compose.foundation.Canvas(modifier = modifier) {
+    val w = size.width
+    val h = size.height
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors = listOf(Color(0x55E2F5EE), accentColor.copy(alpha = 0.24f), Color.Transparent),
+          center = Offset(w * 0.5f, h * 0.5f),
+          radius = maxOf(w, h) * 0.56f,
+        ),
+      radius = maxOf(w, h) * 0.56f,
+      center = Offset(w * 0.5f, h * 0.5f),
+    )
+    if (weapon == ArenaWeaponType.PISTOL) {
+      // Tactical pistol side profile with bright rim outline so slide, barrel & grip pop
+      drawRoundRect(
+        color = rimOutlineColor,
+        topLeft = Offset(w * 0.15f, h * 0.21f),
+        size = Size(w * 0.68f, h * 0.25f),
+        cornerRadius = CornerRadius(5f, 5f),
+        style = Stroke(width = 1.6f),
+      )
+      drawRoundRect(
+        color = bodyColor,
+        topLeft = Offset(w * 0.16f, h * 0.22f),
+        size = Size(w * 0.66f, h * 0.23f),
+        cornerRadius = CornerRadius(4f, 4f),
+      )
+      // Muzzle tip & upper slide serration highlight
+      drawRect(
+        color = accentColor,
+        topLeft = Offset(w * 0.20f, h * 0.24f),
+        size = Size(w * 0.52f, h * 0.055f),
+      )
+      drawRect(
+        color = detailColor,
+        topLeft = Offset(w * 0.78f, h * 0.25f),
+        size = Size(w * 0.06f, h * 0.14f),
+      )
+      val grip = Path().apply {
+        moveTo(w * 0.24f, h * 0.44f)
+        lineTo(w * 0.42f, h * 0.44f)
+        lineTo(w * 0.36f, h * 0.86f)
+        lineTo(w * 0.17f, h * 0.86f)
+        close()
+      }
+      drawPath(grip, color = bodyColor.copy(alpha = 0.94f))
+      drawPath(grip, color = rimOutlineColor, style = Stroke(width = 1.2f))
+      drawArc(
+        color = accentColor,
+        startAngle = 0f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(w * 0.41f, h * 0.41f),
+        size = Size(w * 0.16f, h * 0.19f),
+        style = Stroke(width = 2.4f),
+      )
+    } else {
+      // Tactical rifle HK416 side profile with bright rim outline across stock, receiver, barrel, grip & mag
+      drawRoundRect(
+        color = bodyColor.copy(alpha = 0.92f),
+        topLeft = Offset(w * 0.06f, h * 0.36f),
+        size = Size(w * 0.20f, h * 0.24f),
+        cornerRadius = CornerRadius(3f, 3f),
+      )
+      drawRoundRect(
+        color = rimOutlineColor,
+        topLeft = Offset(w * 0.245f, h * 0.335f),
+        size = Size(w * 0.47f, h * 0.21f),
+        cornerRadius = CornerRadius(4f, 4f),
+        style = Stroke(width = 1.5f),
+      )
+      drawRoundRect(
+        color = bodyColor,
+        topLeft = Offset(w * 0.25f, h * 0.34f),
+        size = Size(w * 0.46f, h * 0.20f),
+        cornerRadius = CornerRadius(3f, 3f),
+      )
+      drawRect(
+        color = detailColor,
+        topLeft = Offset(w * 0.28f, h * 0.39f),
+        size = Size(w * 0.38f, h * 0.05f),
+      )
+      drawRect(
+        color = accentColor,
+        topLeft = Offset(w * 0.36f, h * 0.22f),
+        size = Size(w * 0.16f, h * 0.11f),
+      )
+      drawRoundRect(
+        color = bodyColor,
+        topLeft = Offset(w * 0.70f, h * 0.40f),
+        size = Size(w * 0.25f, h * 0.085f),
+        cornerRadius = CornerRadius(2f, 2f),
+      )
+      val mag = Path().apply {
+        moveTo(w * 0.46f, h * 0.54f)
+        lineTo(w * 0.56f, h * 0.54f)
+        lineTo(w * 0.61f, h * 0.86f)
+        lineTo(w * 0.50f, h * 0.88f)
+        close()
+      }
+      drawPath(mag, color = accentColor)
+      drawPath(mag, color = rimOutlineColor, style = Stroke(width = 1.1f))
+      val grip = Path().apply {
+        moveTo(w * 0.29f, h * 0.54f)
+        lineTo(w * 0.37f, h * 0.54f)
+        lineTo(w * 0.33f, h * 0.78f)
+        lineTo(w * 0.25f, h * 0.78f)
+        close()
+      }
+      drawPath(grip, color = bodyColor.copy(alpha = 0.90f))
+      drawPath(grip, color = rimOutlineColor, style = Stroke(width = 1.1f))
     }
   }
 }
@@ -1026,7 +1331,11 @@ private fun HostWorldSummaryCard(
           modifier =
             Modifier.size(44.dp)
               .clip(CircleShape)
-              .background(Color(0xFF10211C))
+              .background(
+                Brush.radialGradient(
+                  listOf(Color(0xFF476359), Color(0xFF233630))
+                )
+              )
               .border(1.4.dp, characterAccentColor(state.selectedCharacter), CircleShape)
               .testTag("host_avatar_photo"),
           contentAlignment = Alignment.Center,
@@ -1036,13 +1345,14 @@ private fun HostWorldSummaryCard(
               bitmap = activeThumbnail,
               contentDescription = "Foto Profil Host",
               contentScale = ContentScale.Crop,
+              colorFilter = thumbnailBrightnessContrastFilter(contrast = 1.08f, brightness = 10f),
               modifier = Modifier.fillMaxSize(),
             )
           } else {
             Icon(
               imageVector = Icons.Filled.Person,
               contentDescription = "Foto Profil Host",
-              tint = DenzEmerald.copy(alpha = 0.78f),
+              tint = Color(0xFFBDF2DF),
               modifier = Modifier.size(24.dp),
             )
           }

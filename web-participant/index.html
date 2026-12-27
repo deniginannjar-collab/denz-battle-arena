@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>DENZ Battle Arena — Peserta Web (Kerangka)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Prompt rotasi layar portrait -> landscape -->
+  <div id="rotate-overlay" class="rotate-overlay" role="dialog" aria-live="polite" aria-label="Putar perangkat ke mode lanskap">
+    <div class="rotate-card">
+      <div class="rotate-icon" aria-hidden="true">↻</div>
+      <h1>Putar Perangkat ke Lanskap</h1>
+      <p>Kontrol DENZ Battle Arena dirancang mobile-first dalam orientasi mendatar (landscape) agar joystick dan tombol aksi nyaman dijangkau.</p>
+    </div>
+  </div>
+
+  <!-- Header tipis persisten -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">KERANGKA</span>
+      <span class="brand-title">DENZ BATTLE ARENA</span>
+      <span class="brand-sub">MYSTIC FOREST</span>
+    </div>
+    <div class="status-group">
+      <span id="tiktok-badge" class="pill pill-muted" title="Integrasi TikTok LIVE belum aktif">TIKTOK LIVE: NOT_CONNECTED</span>
+      <span id="conn-pill" class="pill pill-disconnected">DISCONNECTED</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Layar 1: Form Gabung Room -->
+    <section id="join-screen" class="screen join-screen" aria-label="Formulir bergabung ke arena">
+      <div class="join-grid">
+        <form id="join-form" class="panel join-panel" novalidate>
+          <div class="panel-head">
+            <h2>Gabung sebagai Peserta Web</h2>
+            <p class="hint">Sesi disimpan di memori tab saja (bukan localStorage). Backend multiplayer produksi &amp; TikTok LIVE belum terhubung.</p>
+          </div>
+
+          <div class="field-row">
+            <label for="player-name-input">
+              Nama Pemain
+              <input
+                id="player-name-input"
+                name="playerName"
+                type="text"
+                maxlength="20"
+                autocomplete="nickname"
+                placeholder="Contoh: Arya_ID"
+                required
+              >
+            </label>
+
+            <label for="room-code-input">
+              Kode Room
+              <input
+                id="room-code-input"
+                name="roomCode"
+                type="text"
+                maxlength="12"
+                autocomplete="off"
+                placeholder="DENZ-1234"
+                required
+              >
+            </label>
+          </div>
+
+          <fieldset class="character-fieldset">
+            <legend>Pilih Karakter</legend>
+            <div class="character-grid" role="radiogroup" aria-label="Pilihan karakter">
+              <button type="button" class="char-card is-selected" data-char-id="hero_male" role="radio" aria-checked="true">
+                <span class="char-tag">AKTIF</span>
+                <strong>Hero Pria</strong>
+                <small>hero_male</small>
+              </button>
+              <button type="button" class="char-card" data-char-id="hero_female" role="radio" aria-checked="false">
+                <span class="char-tag tag-placeholder">PLACEHOLDER</span>
+                <strong>Hero Wanita</strong>
+                <small>hero_female</small>
+              </button>
+              <button type="button" class="char-card" data-char-id="soldier_sf" role="radio" aria-checked="false">
+                <span class="char-tag">AKTIF</span>
+                <strong>Soldier SF</strong>
+                <small>soldier_sf</small>
+              </button>
+            </div>
+          </fieldset>
+
+          <label for="endpoint-input" class="endpoint-label">
+            Endpoint Server (opsional: http/https ke <code>/api/envelope</code> atau ws/wss)
+            <input
+              id="endpoint-input"
+              name="endpoint"
+              type="url"
+              inputmode="url"
+              autocomplete="off"
+              placeholder="Kosongkan untuk mode kerangka lokal (SIMULATION)"
+            >
+          </label>
+
+          <p id="join-error" class="form-error" role="alert" hidden></p>
+
+          <div class="join-actions">
+            <button id="join-btn" type="submit" class="btn btn-primary">JOIN ARENA</button>
+            <button id="preview-btn" type="button" class="btn btn-secondary">PRATINJAU KONTROL</button>
+          </div>
+        </form>
+
+        <aside class="panel info-panel" aria-label="Informasi room dan batasan kerangka">
+          <h3>Status Sistem (Jujur)</h3>
+          <ul class="status-list">
+            <li><span class="dot dot-ok"></span> Validasi nama, kode room, cooldown &amp; eventId siap terhubung ke <code>server-multiplayer/</code>.</li>
+            <li><span class="dot dot-warn"></span> Transport WebSocket produksi (RFC-6455) belum aktif — default memakai envelope HTTP <code>/api/envelope</code> atau dry-run lokal.</li>
+            <li><span class="dot dot-warn"></span> Karakter <code>hero_female</code> masih placeholder di <code>docs/asset_manifest.json</code>.</li>
+            <li><span class="dot dot-muted"></span> Komentar &amp; gift TikTok LIVE berstatus <code>NOT_CONNECTED</code> (modul terpisah).</li>
+          </ul>
+          <div class="room-preview-box">
+            <div class="metric">
+              <span class="metric-label">ARENA</span>
+              <span class="metric-value">Mystic Forest</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">ORIENTASI</span>
+              <span class="metric-value">Landscape</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">KAMERA</span>
+              <span class="metric-value">TP / FP</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Layar 2: Kontrol Peserta Landscape -->
+    <section id="arena-screen" class="screen arena-screen" hidden aria-label="Kontrol arena peserta web">
+      <!-- Info Room Bar -->
+      <div class="room-bar">
+        <div class="room-metrics">
+          <span class="room-chip">ROOM: <strong id="hud-room-code">—</strong></span>
+          <span class="room-chip">PEMAIN: <strong id="hud-player-count">0/0</strong></span>
+          <span class="room-chip">READY: <strong id="hud-ready-count">0</strong></span>
+          <span class="room-chip">KARAKTER: <strong id="hud-character">hero_male</strong></span>
+          <span id="hud-mode-chip" class="room-chip chip-warn">MODE: SIMULATION</span>
+        </div>
+        <div class="room-actions">
+          <button id="ready-btn" type="button" class="btn btn-compact btn-ready">READY: BELUM</button>
+          <button id="camera-btn" type="button" class="btn btn-compact btn-outline">KAMERA: TP</button>
+          <button id="leave-btn" type="button" class="btn btn-compact btn-danger">KELUAR</button>
+        </div>
+      </div>
+
+      <!-- Area Kontrol Touch -->
+      <div class="controls-stage">
+        <!-- Kiri: Virtual Joystick -->
+        <div class="control-zone left-zone">
+          <div id="joystick-base" class="joystick-base" role="application" aria-label="Joystick pergerakan virtual">
+            <div class="joystick-ring"></div>
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+          <span id="joystick-readout" class="readout">MOVE x: 0.00 | y: 0.00</span>
+        </div>
+
+        <!-- Tengah: Log Envelope WebSocket -->
+        <div class="center-telemetry" aria-label="Log event envelope WebSocket">
+          <div class="telemetry-head">
+            <span>EVENT LOG (ENVELOPE)</span>
+            <span id="ping-readout" class="ping-text">PING: —</span>
+          </div>
+          <ul id="event-log" class="event-log"></ul>
+        </div>
+
+        <!-- Kanan: Tombol Aksi -->
+        <div class="control-zone right-zone" aria-label="Tombol aksi karakter">
+          <button type="button" class="action-btn btn-skill" data-action="skill">SKILL</button>
+          <button type="button" class="action-btn btn-jump" data-action="jump">JUMP</button>
+          <button type="button" class="action-btn btn-defend" data-action="defend">DEFEND</button>
+          <button type="button" class="action-btn btn-interact" data-action="interact">INTERACT</button>
+          <button type="button" class="action-btn btn-attack" data-action="attack">ATTACK</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

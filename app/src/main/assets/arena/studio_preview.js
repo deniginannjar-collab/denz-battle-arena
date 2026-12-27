@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const rootEl = document.getElementById('previewRoot');
-const MODELS_BASE_URL = 'https://appassets.androidplatform.net/assets/models/';
+const ASSETS_BASE_URL = 'https://appassets.androidplatform.net/assets/';
+const MODELS_BASE_URL = `${ASSETS_BASE_URL}models/`;
 const CELEBRATE_CLIP_PATTERN = /brag|clap|celebrat|cheer|victory|dance|emote|boxing|skill_03|arise/i;
 const IDLE_CLIP_PATTERN = /idle|stand|breath/i;
 
@@ -30,6 +31,7 @@ const state = {
 };
 
 const modelCache = new Map();
+const weaponThumbCache = new Map();
 let cachedAvaturnClapClip = null;
 let scene = null;
 let camera = null;
@@ -199,6 +201,8 @@ function detectAvaturnRig(root) {
 
 function capturePortraitThumbnail(modelFileLabel) {
   if (!renderer || !scene || !activeModel) return null;
+  let tempFillLight = null;
+  let prevExposure = renderer.toneMappingExposure;
   try {
     const prevRingVis = pedestalRing ? pedestalRing.visible : false;
     const prevRotY = stageGroup ? stageGroup.rotation.y : 0;
@@ -214,6 +218,11 @@ function capturePortraitThumbnail(modelFileLabel) {
       stageGroup.position.y = 0;
     }
     if (activeMixer) activeMixer.update(0.016);
+
+    tempFillLight = new THREE.DirectionalLight(0xf2f9ff, 1.35);
+    tempFillLight.position.set(0.35, 1.65, 2.2);
+    scene.add(tempFillLight);
+    renderer.toneMappingExposure = 1.48;
 
     // Frame head, helmet & upper chest cleanly with zero aspect distortion
     const thumbW = 160;
@@ -232,14 +241,8 @@ function capturePortraitThumbnail(modelFileLabel) {
     off.height = thumbH;
     const ctx2d = off.getContext('2d');
     if (ctx2d && srcW > 0 && srcH > 0) {
-      // Subtle dark-emerald backdrop matching the Studio card
-      const grad = ctx2d.createLinearGradient(0, 0, 0, thumbH);
-      grad.addColorStop(0, '#10211c');
-      grad.addColorStop(1, '#07110e');
-      ctx2d.fillStyle = grad;
-      ctx2d.fillRect(0, 0, thumbW, thumbH);
-
-      // Center-crop the rendered frame with exact aspect ratio
+      ctx2d.clearRect(0, 0, thumbW, thumbH);
+      // Center-crop the rendered frame with exact aspect ratio on transparent backdrop so Compose rim-light shines behind it
       const srcAspect = srcW / srcH;
       const dstAspect = thumbW / thumbH;
       let sx = 0, sy = 0, sw = srcW, sh = srcH;
@@ -250,12 +253,24 @@ function capturePortraitThumbnail(modelFileLabel) {
         sh = srcW / dstAspect;
         sy = (srcH - sh) * 0.5;
       }
+      ctx2d.save();
+      ctx2d.shadowColor = 'rgba(226, 248, 238, 0.65)';
+      ctx2d.shadowBlur = 8;
+      if ('filter' in ctx2d) {
+        ctx2d.filter = 'brightness(1.18) contrast(1.08)';
+      }
       ctx2d.drawImage(renderer.domElement, sx, sy, sw, sh, 0, 0, thumbW, thumbH);
+      ctx2d.restore();
       const dataUrl = off.toDataURL('image/png');
       notifyHost('THUMBNAIL', { model: modelFileLabel, dataUrl });
     }
 
-    // Restore stage camera immediately
+    // Restore stage camera and lighting immediately
+    if (tempFillLight) {
+      scene.remove(tempFillLight);
+      tempFillLight = null;
+    }
+    renderer.toneMappingExposure = prevExposure;
     if (pedestalRing) pedestalRing.visible = prevRingVis;
     if (stageGroup) {
       stageGroup.rotation.y = prevRotY;
@@ -269,7 +284,175 @@ function capturePortraitThumbnail(modelFileLabel) {
     renderer.render(scene, camera);
     return true;
   } catch (e) {
+    if (tempFillLight) {
+      scene.remove(tempFillLight);
+    }
+    renderer.toneMappingExposure = prevExposure;
     return false;
+  }
+}
+
+function disposeTempObject3D(root) {
+  if (!root) return;
+  root.traverse((obj) => {
+    if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'].forEach((k) => {
+          if (m[k] && typeof m[k].dispose === 'function') m[k].dispose();
+        });
+        if (typeof m.dispose === 'function') m.dispose();
+      }
+    }
+  });
+}
+
+async function renderSingleWeaponThumbnail(wireId, modelPath) {
+  if (!wireId || !modelPath || !renderer) return null;
+  if (weaponThumbCache.has(wireId)) {
+    const cached = weaponThumbCache.get(wireId);
+    notifyHost('WEAPON_THUMBNAIL', { wireId, modelPath, dataUrl: cached });
+    return cached;
+  }
+  const cleanRel = String(modelPath).replace(/^\/+/, '');
+  const url = cleanRel.startsWith('https://') ? cleanRel : `${ASSETS_BASE_URL}${cleanRel}`;
+  let gltfScene = null;
+  const prevExposure = renderer.toneMappingExposure;
+  try {
+    const resp = await fetch(url, { cache: 'force-cache' });
+    if (!resp || !resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    if (!buf || buf.byteLength < 64) return null;
+    const gltf = await parseGlb(buf);
+    gltfScene = gltf.scene;
+
+    // Gentle PBR lift on disposable thumbnail clone so dark metal receivers/barrels catch studio fill light
+    gltfScene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (typeof m.metalness === 'number' && m.metalness > 0.55) {
+          m.metalness = 0.52;
+        }
+        if (typeof m.roughness === 'number') {
+          m.roughness = Math.min(0.58, Math.max(0.28, m.roughness));
+        }
+        if (m.emissive && m.emissive.setHex) {
+          m.emissive.setHex(0x1f2d2a);
+          m.emissiveIntensity = 0.34;
+        }
+      }
+    });
+
+    const wScene = new THREE.Scene();
+    wScene.add(new THREE.AmbientLight(0xdcebf2, 0.95));
+    wScene.add(new THREE.HemisphereLight(0xf3f9ff, 0x3b544c, 2.05));
+    const kLight = new THREE.DirectionalLight(0xfff7e8, 2.8);
+    kLight.position.set(1.8, 2.6, 4.4);
+    wScene.add(kLight);
+    const topLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    topLight.position.set(-0.4, 4.0, 1.5);
+    wScene.add(topLight);
+    const rLight = new THREE.DirectionalLight(0x7ef7c9, 1.55);
+    rLight.position.set(-3.2, 1.8, -2.2);
+    wScene.add(rLight);
+    const bottomBounce = new THREE.DirectionalLight(0xc8d8d3, 1.05);
+    bottomBounce.position.set(0.5, -2.6, 2.4);
+    wScene.add(bottomBounce);
+
+    const orientGroup = new THREE.Group();
+    orientGroup.add(gltfScene);
+    gltfScene.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(gltfScene);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    // Orient longest barrel axis horizontally along X for a clean side-profile icon
+    if (rawSize.z > rawSize.x * 1.1 && rawSize.z >= rawSize.y) {
+      orientGroup.rotation.y = Math.PI / 2;
+    } else if (rawSize.y > rawSize.x * 1.3 && rawSize.y > rawSize.z) {
+      orientGroup.rotation.z = -Math.PI / 2;
+    }
+    orientGroup.rotation.y += wireId === 'pistol' ? -0.22 : -0.18;
+    orientGroup.rotation.x = 0.08;
+    orientGroup.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(orientGroup);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(0.01, size.x, size.y, size.z);
+    const normScale = 1.6 / maxDim;
+    orientGroup.scale.setScalar(normScale);
+    orientGroup.position.set(-center.x * normScale, -center.y * normScale, -center.z * normScale);
+    wScene.add(orientGroup);
+
+    const srcW = Math.max(1, renderer.domElement.width);
+    const srcH = Math.max(1, renderer.domElement.height);
+    const wCam = new THREE.PerspectiveCamera(28, srcW / srcH, 0.05, 25);
+    wCam.position.set(0, 0.12, 3.05);
+    wCam.lookAt(0, 0, 0);
+    wCam.updateProjectionMatrix();
+
+    renderer.toneMappingExposure = 1.65;
+    renderer.render(wScene, wCam);
+
+    const thumbW = 192;
+    const thumbH = 128;
+    const off = document.createElement('canvas');
+    off.width = thumbW;
+    off.height = thumbH;
+    const ctx2d = off.getContext('2d');
+    let dataUrl = null;
+    if (ctx2d) {
+      ctx2d.clearRect(0, 0, thumbW, thumbH);
+      const srcAspect = srcW / srcH;
+      const dstAspect = thumbW / thumbH;
+      let sx = 0, sy = 0, sw = srcW, sh = srcH;
+      if (srcAspect > dstAspect) {
+        sw = srcH * dstAspect;
+        sx = (srcW - sw) * 0.5;
+      } else {
+        sh = srcW / dstAspect;
+        sy = (srcH - sh) * 0.5;
+      }
+      ctx2d.save();
+      ctx2d.shadowColor = 'rgba(240, 252, 246, 0.80)';
+      ctx2d.shadowBlur = 8;
+      if ('filter' in ctx2d) {
+        ctx2d.filter = 'brightness(1.24) contrast(1.12)';
+      }
+      ctx2d.drawImage(renderer.domElement, sx, sy, sw, sh, 0, 0, thumbW, thumbH);
+      ctx2d.restore();
+      dataUrl = off.toDataURL('image/png');
+      weaponThumbCache.set(wireId, dataUrl);
+      notifyHost('WEAPON_THUMBNAIL', { wireId, modelPath, dataUrl });
+    }
+
+    renderer.toneMappingExposure = prevExposure;
+    disposeTempObject3D(gltfScene);
+    gltfScene = null;
+    if (scene && camera) {
+      renderer.render(scene, camera);
+    }
+    return dataUrl;
+  } catch (e) {
+    renderer.toneMappingExposure = prevExposure;
+    if (gltfScene) disposeTempObject3D(gltfScene);
+    return null;
+  }
+}
+
+async function renderWeaponThumbnails(entries) {
+  if (!Array.isArray(entries)) return;
+  for (const item of entries) {
+    if (!item || !item.wireId || !item.modelPath) continue;
+    await renderSingleWeaponThumbnail(item.wireId, item.modelPath);
   }
 }
 
@@ -443,6 +626,7 @@ try {
   window.DenzStudioPreview = {
     loadCharacter,
     triggerCelebration,
+    renderWeaponThumbnails,
     resize,
     getStatus() {
       return {
