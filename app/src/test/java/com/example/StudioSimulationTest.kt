@@ -462,10 +462,12 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithTag("char_card_explorer").performClick()
     assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
 
-    // Action buttons fit cleanly
-    composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_pause_event").assertIsDisplayed()
-    composeRule.onNodeWithTag("btn_end_session").assertIsDisplayed()
+    // Control buttons (START, PAUSE, END) aligned in 1 horizontal row
+    val startBounds = composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val pauseBounds = composeRule.onNodeWithTag("btn_pause_event").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val endBounds = composeRule.onNodeWithTag("btn_end_session").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertTrue("START/PAUSE/END should share same top row", kotlin.math.abs(startBounds.top - pauseBounds.top) < 2f && kotlin.math.abs(pauseBounds.top - endBounds.top) < 2f)
+    assertTrue("START -> PAUSE -> END order", startBounds.right <= pauseBounds.left + 1f && pauseBounds.right <= endBounds.left + 1f)
     composeRule.onNodeWithTag("btn_simulation_toggle").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_open_arena_3d").assertIsDisplayed()
 
@@ -479,17 +481,21 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     composeRule.onNodeWithTag("btn_cycle_weapon_panel").performClick()
     assertEquals(com.example.domain.model.ArenaWeaponType.UNARMED, vm.uiState.value.arenaWeapon)
 
-    // Bottom 2 cards side-by-side (50% : 50%)
+    // Old QR / Session Code card must be removed; replaced by ANTREAN PEMAIN
+    composeRule.onNodeWithTag("card_session_code").assertDoesNotExist()
+    composeRule.onNodeWithTag("copy_session_code").assertDoesNotExist()
+    composeRule.onNodeWithText("KODE SESI & GABUNG").assertDoesNotExist()
+
+    // Bottom 2 cards side-by-side (50% : 50%): HOST AKTIF DI DUNIA & ANTREAN PEMAIN
     composeRule.onNodeWithTag("studio_dashboard_list").performScrollToNode(hasTestTag("card_host_active"))
     val hostBounds = composeRule.onNodeWithTag("card_host_active").fetchSemanticsNode().boundsInRoot
-    val codeBounds = composeRule.onNodeWithTag("card_session_code").fetchSemanticsNode().boundsInRoot
-    assertTrue("Host and session code cards should be side-by-side", kotlin.math.abs(hostBounds.top - codeBounds.top) < 4f)
-    assertTrue("Session code card must sit to the right of host card", codeBounds.left > hostBounds.right)
+    val queueBounds = composeRule.onNodeWithTag("card_player_queue").fetchSemanticsNode().boundsInRoot
+    assertTrue("Host and player queue cards should be side-by-side", kotlin.math.abs(hostBounds.top - queueBounds.top) < 4f)
+    assertTrue("Player queue card must sit to the right of host card", queueBounds.left > hostBounds.right)
     composeRule.onNodeWithTag("host_avatar_photo").assertIsDisplayed()
     composeRule.onNodeWithText("@Deni_Ginanjar").assertIsDisplayed()
-    composeRule.onNodeWithText("DENZ-7492").assertIsDisplayed()
-    composeRule.onNodeWithTag("copy_session_code").assertIsDisplayed()
-    composeRule.onNodeWithText("Salin Link", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithText("ANTREAN PEMAIN").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_invite_player").assertIsDisplayed()
 
     // 4 fixed bottom tabs fit cleanly on 360dp phone screen
     composeRule.onNodeWithTag("compact_menu_dashboard").assertIsDisplayed()

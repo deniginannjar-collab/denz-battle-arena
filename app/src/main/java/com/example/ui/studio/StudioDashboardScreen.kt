@@ -78,8 +78,6 @@ import com.example.domain.model.TikTokConnectionStatus
 import com.example.domain.model.WorldRegion
 import com.example.ui.StudioViewModel
 import com.example.ui.components.DenzGlassCard
-import com.example.ui.components.DenzGoldCornerCard
-import com.example.ui.components.DenzMiniQrPreview
 import com.example.ui.components.DenzStatusChip
 import com.example.ui.components.MiniJoystickIcon
 import com.example.ui.components.SoldierBustPortrait
@@ -96,6 +94,12 @@ import com.example.ui.theme.DenzTextMuted
 import com.example.ui.theme.DenzTextPrimary
 import com.example.ui.theme.DenzTextSecondary
 import com.example.ui.theme.SpaceGroteskFontFamily
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 
 private val StatusCyanAccent = Color(0xFF4FD8F7)
 private val StatusCoralAccent = Color(0xFFFF6B72)
@@ -200,10 +204,10 @@ fun StudioDashboardScreen(
         }
       }
 
-      // 2. Hero Soldier Showcase (~32-35% height) + Floating Panel "PILIH KARAKTER"
+      // 2. Hero Soldier Showcase (~32-35% height) + Panel "PILIH KARAKTER" using bg_panel_pilih_karakter
       item {
         val soldierHeight = (dashboardHeight * 0.37f).coerceIn(220.dp, 310.dp)
-        val bootOverlap = (soldierHeight * 0.17f).coerceIn(38.dp, 50.dp)
+        val bootOverlap = (soldierHeight * 0.165f).coerceIn(36.dp, 48.dp)
         Box(modifier = Modifier.fillMaxWidth()) {
           Image(
             painter = painterResource(id = R.drawable.hero_soldier_full),
@@ -236,93 +240,34 @@ fun StudioDashboardScreen(
           Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(7.dp),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              // START — glowing emerald gradient with bright green border
-              Box(
-                modifier =
-                  Modifier.weight(1f)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                      Brush.horizontalGradient(
-                        listOf(Color(0xD9196249), Color(0xE6288E68), Color(0xD9175841))
-                      )
-                    )
-                    .border(1.4.dp, Color(0xFF4BFFB8), RoundedCornerShape(12.dp))
-                    .testTag("btn_start_session")
-                    .clickable { viewModel.startSession() },
-                contentAlignment = Alignment.Center,
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.Center,
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(Modifier.width(4.dp))
-                  Text(
-                    text = "START",
-                    color = Color.White,
-                    fontSize = primaryBtnFont,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                  )
-                }
-              }
+              // START — modular asset R.drawable.btn_control_start (icon + text baked in)
+              AssetControlButton(
+                drawableRes = R.drawable.btn_control_start,
+                contentLabel = "START",
+                testTag = "btn_start_session",
+                onClick = { viewModel.startSession() },
+                modifier = Modifier.weight(1f),
+              )
 
-              // PAUSE — dark brown transparent with gold/brown border
-              Button(
+              // PAUSE — modular asset R.drawable.btn_control_pause (icon + text baked in)
+              AssetControlButton(
+                drawableRes = R.drawable.btn_control_pause,
+                contentLabel = if (state.sessionStatus == SessionStatus.PAUSED) "RESUME" else "PAUSE",
+                testTag = "btn_pause_event",
                 onClick = { viewModel.pauseSession() },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = Color(0xC23D2B14),
-                  contentColor = Color(0xFFEBD097),
-                ),
-                border = BorderStroke(1.2.dp, DenzGold.copy(alpha = 0.85f)),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_pause_event"),
-              ) {
-                Icon(Icons.Filled.Pause, contentDescription = null, tint = Color(0xFFEBD097), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = if (state.sessionStatus == SessionStatus.PAUSED) "RESUME" else "PAUSE",
-                  color = Color(0xFFEBD097),
-                  fontSize = primaryBtnFont,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  softWrap = false,
-                )
-              }
+                modifier = Modifier.weight(1f),
+              )
 
-              // END — dark red transparent with red border
-              Button(
+              // END — modular asset R.drawable.btn_control_end (icon + text baked in)
+              AssetControlButton(
+                drawableRes = R.drawable.btn_control_end,
+                contentLabel = "END",
+                testTag = "btn_end_session",
                 onClick = { viewModel.endSession() },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = Color(0xC24C181D),
-                  contentColor = Color(0xFFFFB2B6),
-                ),
-                border = BorderStroke(1.2.dp, DenzCrimson.copy(alpha = 0.92f)),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_end_session"),
-              ) {
-                Icon(Icons.Filled.Stop, contentDescription = null, tint = Color(0xFFFFB2B6), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = "END",
-                  color = Color(0xFFFFB2B6),
-                  fontSize = primaryBtnFont,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  softWrap = false,
-                )
-              }
+                modifier = Modifier.weight(1f),
+              )
             }
 
             Row(
@@ -396,7 +341,7 @@ fun StudioDashboardScreen(
         )
       }
 
-      // 5. Bottom 2 Side-by-Side Cards (50% : 50%): HOST AKTIF DI DUNIA & KODE SESI & GABUNG
+      // 5. Bottom 2 Side-by-Side Cards (50% : 50%): HOST AKTIF DI DUNIA & ANTREAN PEMAIN
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -406,13 +351,12 @@ fun StudioDashboardScreen(
             state = state,
             modifier = Modifier.weight(1f),
           )
-          SessionJoinCard(
-            sessionCode = state.sessionCode,
-            joinUrl = state.joinUrl,
-            onCopy = {
+          PlayerQueueCard(
+            state = state,
+            onInvite = {
               val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-              cm?.setPrimaryClip(ClipData.newPlainText("DENZ Session Link", state.joinUrl))
-              Toast.makeText(context, "Link sesi ${state.sessionCode} disalin", Toast.LENGTH_SHORT).show()
+              cm?.setPrimaryClip(ClipData.newPlainText("DENZ Invite Link", state.joinUrl))
+              Toast.makeText(context, "Undangan sesi ${state.sessionCode} disalin", Toast.LENGTH_SHORT).show()
             },
             modifier = Modifier.weight(1f),
           )
@@ -590,149 +534,204 @@ private fun HeroStatusPill(
 }
 
 @Composable
+private fun AssetControlButton(
+  drawableRes: Int,
+  contentLabel: String,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  // PNG solid bbox: x=(0.068..0.932), y=(0.202..0.797) -> zoom cleanly inside 48.dp touch target
+  Box(
+    modifier =
+      modifier
+        .height(48.dp)
+        .clip(RoundedCornerShape(10.dp))
+        .testTag(testTag)
+        .semantics {
+          contentDescription = contentLabel
+          role = Role.Button
+        }
+        .clickable { onClick() },
+    contentAlignment = Alignment.Center,
+  ) {
+    Image(
+      painter = painterResource(id = drawableRes),
+      contentDescription = null,
+      contentScale = ContentScale.FillBounds,
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(40.dp)
+          .graphicsLayer {
+            scaleX = 1.15f
+            scaleY = 1.56f
+          },
+    )
+  }
+}
+
+@Composable
 private fun CharacterSelectorPanel(
   selected: ArenaCharacterPreset,
   onSelect: (ArenaCharacterPreset) -> Unit,
   onCycle: (Int) -> Unit,
 ) {
-  Surface(
-    shape = RoundedCornerShape(15.dp),
-    color = Color(0xC90D1A16),
-    border = BorderStroke(1.dp, Color(0x88677E72)),
+  // bg_panel_pilih_karakter.png (2688x1512): solid panel bbox=(0.039,0.249)-(0.961,0.753)
+  // Title "PILIH KARAKTER" and glowing cyan arrows "<" ">" are baked into the artwork.
+  BoxWithConstraints(
     modifier = Modifier.fillMaxWidth().testTag("panel_select_character"),
   ) {
-    Column(modifier = Modifier.padding(top = 8.dp, bottom = 9.dp, start = 2.dp, end = 2.dp)) {
-      Text(
-        text = "PILIH KARAKTER",
-        style = MaterialTheme.typography.titleMedium,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.4.sp,
-        color = DenzTextPrimary,
-        maxLines = 1,
-        softWrap = false,
-        modifier = Modifier.padding(horizontal = 12.dp),
+    val panelWidth = maxWidth
+    val visiblePanelHeight = (panelWidth * 0.34f).coerceIn(106.dp, 146.dp)
+    val fullImageHeight = visiblePanelHeight * 1.92f
+    val cardsTopPad = visiblePanelHeight * 0.28f
+    val cardsBottomPad = visiblePanelHeight * 0.11f
+    val arrowTouchWidth = (panelWidth * 0.115f).coerceAtLeast(36.dp)
+    val cardsSidePad = (panelWidth * 0.125f)
+
+    Box(
+      modifier = Modifier.fillMaxWidth().height(visiblePanelHeight),
+      contentAlignment = Alignment.Center,
+    ) {
+      // Unbounded height lets soft outer corner glow render naturally without inflating vertical space
+      Image(
+        painter = painterResource(id = R.drawable.bg_panel_pilih_karakter),
+        contentDescription = "Panel Pilih Karakter",
+        contentScale = ContentScale.FillBounds,
+        modifier =
+          Modifier.fillMaxWidth()
+            .wrapContentHeight(unbounded = true)
+            .height(fullImageHeight),
       )
 
-      Spacer(Modifier.height(6.dp))
+      // Transparent tap areas aligned directly over the baked cyan "<" and ">" arrows
+      Box(
+        modifier =
+          Modifier.align(Alignment.CenterStart)
+            .width(arrowTouchWidth)
+            .height(48.dp)
+            .semantics {
+              contentDescription = "Karakter Sebelumnya"
+              role = Role.Button
+            }
+            .testTag("btn_char_prev")
+            .clickable { onCycle(-1) },
+      )
+      Box(
+        modifier =
+          Modifier.align(Alignment.CenterEnd)
+            .width(arrowTouchWidth)
+            .height(48.dp)
+            .semantics {
+              contentDescription = "Karakter Berikutnya"
+              role = Role.Button
+            }
+            .testTag("btn_char_next")
+            .clickable { onCycle(+1) },
+      )
 
+      // 4 character cards positioned cleanly inside the painted slot frame
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+          Modifier.fillMaxSize()
+            .padding(
+              start = cardsSidePad,
+              end = cardsSidePad,
+              top = cardsTopPad,
+              bottom = cardsBottomPad,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        IconButton(
-          onClick = { onCycle(-1) },
-          modifier = Modifier.testTag("btn_char_prev"),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-            contentDescription = "Karakter Sebelumnya",
-            tint = DenzTextSecondary,
-            modifier = Modifier.size(22.dp),
-          )
-        }
-
-        BoxWithConstraints(modifier = Modifier.weight(1f)) {
-          val compactCards = maxWidth < 260.dp
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compactCards) 4.dp else 6.dp),
-          ) {
-            ArenaCharacterPreset.entries.forEach { preset ->
-              val isActive = preset.isAvailable && preset == selected
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isActive) Color(0xE6142820) else Color(0xB80A1512),
-                border = BorderStroke(
-                  width = if (isActive) 1.6.dp else 1.dp,
-                  brush =
-                    if (isActive) {
-                      Brush.linearGradient(listOf(DenzBronzeBright, DenzEmerald, DenzBronzeBright))
-                    } else {
-                      Brush.linearGradient(listOf(Color(0x66495B52), Color(0x6634433C)))
-                    },
-                ),
-                modifier =
-                  Modifier.weight(1f)
-                    .height(64.dp)
-                    .testTag("char_card_${preset.name.lowercase()}")
-                    .clickable { onSelect(preset) },
-              ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+        val compactCards = panelWidth < 370.dp
+        ArenaCharacterPreset.entries.forEach { preset ->
+          val isActive = preset.isAvailable && preset == selected
+          Box(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxSize()
+                .clip(RoundedCornerShape(9.dp))
+                .then(
                   if (isActive) {
-                    SoldierBustPortrait(
-                      contentDescription = preset.label,
-                      modifier = Modifier.fillMaxSize(),
-                    )
-                    // Subtle bottom scrim for crisp label contrast
-                    Box(
-                      modifier =
-                        Modifier.fillMaxSize()
-                          .background(
-                            Brush.verticalGradient(
-                              listOf(Color.Transparent, Color(0x1808120F), Color(0xCC060D0B))
-                            )
-                          ),
-                    )
-                    Box(
-                      modifier =
-                        Modifier.align(Alignment.TopEnd)
-                          .padding(3.dp)
-                          .size(16.dp)
-                          .clip(CircleShape)
-                          .background(DenzEmerald)
-                          .testTag("char_check_${preset.name.lowercase()}"),
-                      contentAlignment = Alignment.Center,
-                    ) {
-                      Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "Aktif",
-                        tint = Color(0xFF07140F),
-                        modifier = Modifier.size(11.dp),
+                    Modifier.background(Color(0xE6142820))
+                      .border(
+                        width = 1.6.dp,
+                        brush = Brush.linearGradient(listOf(DenzBronzeBright, DenzEmerald, DenzBronzeBright)),
+                        shape = RoundedCornerShape(9.dp),
                       )
-                    }
                   } else {
-                    Column(
-                      modifier = Modifier.align(Alignment.Center).padding(bottom = 12.dp),
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                      Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Slot Kosong",
-                        tint = Color(0xFF6B8077),
-                        modifier = Modifier.size(17.dp),
-                      )
-                    }
+                    Modifier
                   }
-
-                  Text(
-                    text = preset.label.uppercase(),
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontSize = if (compactCards) 7.4.sp else 8.4.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isActive) Color.White else DenzTextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier =
-                      Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 4.dp),
-                  )
-                }
+                )
+                .testTag("char_card_${preset.name.lowercase()}")
+                .clickable { onSelect(preset) },
+          ) {
+            if (isActive) {
+              SoldierBustPortrait(
+                contentDescription = preset.label,
+                modifier = Modifier.fillMaxSize(),
+              )
+              Box(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .background(
+                      Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0x1808120F), Color(0xCC060D0B))
+                      )
+                    ),
+              )
+              Box(
+                modifier =
+                  Modifier.align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(DenzEmerald)
+                    .testTag("char_check_${preset.name.lowercase()}"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Check,
+                  contentDescription = "Aktif",
+                  tint = Color(0xFF07140F),
+                  modifier = Modifier.size(10.dp),
+                )
               }
+            } else {
+              // Inactive slot uses modular R.drawable.bg_card_karakter_inactive (solid bbox 83.2%)
+              Image(
+                painter = painterResource(id = R.drawable.bg_card_karakter_inactive),
+                contentDescription = "Slot ${preset.label} belum aktif",
+                contentScale = ContentScale.FillBounds,
+                modifier =
+                  Modifier.fillMaxSize()
+                    .graphicsLayer {
+                      scaleX = 1.21f
+                      scaleY = 1.21f
+                      alpha = 0.88f
+                    },
+              )
+              Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = "Slot Kosong",
+                tint = Color(0xFFD5E0DC),
+                modifier = Modifier.align(Alignment.Center).padding(bottom = 12.dp).size(16.dp),
+              )
             }
-          }
-        }
 
-        IconButton(
-          onClick = { onCycle(+1) },
-          modifier = Modifier.testTag("btn_char_next"),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = "Karakter Berikutnya",
-            tint = DenzTextSecondary,
-            modifier = Modifier.size(22.dp),
-          )
+            Text(
+              text = preset.label.uppercase(),
+              fontFamily = SpaceGroteskFontFamily,
+              fontSize = if (compactCards) 7.1.sp else 8.2.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isActive) Color.White else Color(0xFFEDF3EF),
+              maxLines = 1,
+              softWrap = false,
+              modifier =
+                Modifier.align(Alignment.BottomCenter)
+                  .padding(bottom = 3.dp),
+            )
+          }
         }
       }
     }
@@ -864,15 +863,39 @@ private fun ActiveWeaponPanel(
 }
 
 @Composable
+private fun GoldCornersAssetCard(
+  modifier: Modifier = Modifier,
+  content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+  // bg_card_gold_corners.png (2304x1728): solid bbox=(0.073,0.134)-(0.927,0.865)
+  Box(
+    modifier = modifier.height(106.dp).clip(RoundedCornerShape(10.dp)),
+  ) {
+    Image(
+      painter = painterResource(id = R.drawable.bg_card_gold_corners),
+      contentDescription = null,
+      contentScale = ContentScale.FillBounds,
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            scaleX = 1.17f
+            scaleY = 1.37f
+          },
+    )
+    content()
+  }
+}
+
+@Composable
 private fun HostWorldSummaryCard(
   state: StudioUiState,
   modifier: Modifier = Modifier,
 ) {
-  DenzGoldCornerCard(
-    modifier = modifier.height(94.dp).testTag("card_host_active"),
+  GoldCornersAssetCard(
+    modifier = modifier.testTag("card_host_active"),
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 9.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 11.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
       Text(
@@ -932,78 +955,72 @@ private fun HostWorldSummaryCard(
 }
 
 @Composable
-private fun SessionJoinCard(
-  sessionCode: String,
-  joinUrl: String,
-  onCopy: () -> Unit,
+private fun PlayerQueueCard(
+  state: StudioUiState,
+  onInvite: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  DenzGoldCornerCard(
-    modifier = modifier.height(94.dp).testTag("card_session_code"),
+  val waitingCount =
+    state.dummyPlayers.size + if (state.participantJoined) 1 else 0
+  val queueSubtitle =
+    if (waitingCount > 0) "$waitingCount pemain di arena"
+    else "Belum ada pemain lain"
+
+  GoldCornersAssetCard(
+    modifier = modifier.testTag("card_player_queue"),
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 9.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = "KODE SESI & GABUNG",
-        fontFamily = SpaceGroteskFontFamily,
-        fontSize = 8.4.sp,
-        fontWeight = FontWeight.Bold,
-        color = DenzGold,
-        maxLines = 1,
-        softWrap = false,
-      )
+      Column {
+        Text(
+          text = "ANTREAN PEMAIN",
+          fontFamily = SpaceGroteskFontFamily,
+          fontSize = 8.4.sp,
+          fontWeight = FontWeight.Bold,
+          color = DenzGold,
+          maxLines = 1,
+          softWrap = false,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+          text = queueSubtitle,
+          fontFamily = SpaceGroteskFontFamily,
+          fontSize = 9.sp,
+          color = DenzTextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+      // Modular R.drawable.btn_invite_player ("+ UNDANG PEMAIN / INVITE" baked in)
+      // Solid bbox=(0.095,0.320)-(0.904,0.679)
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .semantics {
+              contentDescription = "UNDANG PEMAIN / INVITE"
+              role = Role.Button
+            }
+            .testTag("btn_invite_player")
+            .clickable { onInvite() },
+        contentAlignment = Alignment.Center,
       ) {
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = Color(0xE60A1411),
-          border = BorderStroke(1.dp, DenzGold.copy(alpha = 0.7f)),
-          modifier = Modifier.weight(1f).height(44.dp),
-        ) {
-          Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-            Text(
-              text = sessionCode,
-              fontFamily = SpaceGroteskFontFamily,
-              fontSize = 12.2.sp,
-              fontWeight = FontWeight.Bold,
-              color = DenzBronzeBright,
-              maxLines = 1,
-              softWrap = false,
-            )
-          }
-        }
-
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.Center,
+        Image(
+          painter = painterResource(id = R.drawable.btn_invite_player),
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
           modifier =
-            Modifier.minimumInteractiveComponentSize()
-              .clip(RoundedCornerShape(8.dp))
-              .testTag("copy_session_code")
-              .clickable { onCopy() }
-              .padding(horizontal = 2.dp, vertical = 2.dp),
-        ) {
-          DenzMiniQrPreview(
-            seed = joinUrl,
-            modifier = Modifier.size(30.dp).border(0.8.dp, Color(0xFF4F645B), RoundedCornerShape(6.dp)),
-          )
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = "Salin Link",
-            fontFamily = SpaceGroteskFontFamily,
-            fontSize = 7.6.sp,
-            fontWeight = FontWeight.Medium,
-            color = DenzTextSecondary,
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
+            Modifier.fillMaxWidth()
+              .height(34.dp)
+              .graphicsLayer {
+                scaleX = 1.24f
+                scaleY = 1.85f
+              },
+        )
       }
     }
   }
