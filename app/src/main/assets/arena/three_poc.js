@@ -7,6 +7,7 @@ import {
 } from './anim_retarget.js';
 import { createGrenadeSystem } from './grenade_fx.js';
 import { createMonsterController, MONSTER_MODEL_FILES } from './monster_ai.js';
+import { createMysticForestEnvironment } from './mystic_forest_placer.js';
 
 const rootEl = document.getElementById('threeRoot');
 const loadingOverlay = document.getElementById('loadingOverlay');
@@ -504,6 +505,7 @@ let weaponBasePos = new THREE.Vector3(0.005, 0.068, 0.002);
 let weaponBaseRot = new THREE.Euler(Math.PI + 0.25, 0.0, 0.0);
 let gltfCrystalGroup = null;
 let monsterController = null;
+let mysticForestEnv = null;
 let grenadeSystem = null;
 let monsterMesh = null;
 let novaRing = null;
@@ -1940,6 +1942,9 @@ function applyQuality(q) {
   const dpr = state.quality === 'LOW' ? 0.65 : (state.quality === 'HIGH' ? Math.min(window.devicePixelRatio || 1, 1.5) : 0.95);
   renderer.setPixelRatio(dpr);
   renderer.shadowMap.enabled = state.quality !== 'LOW';
+  if (mysticForestEnv) {
+    mysticForestEnv.applyQuality(state.quality);
+  }
 }
 
 function resizeRenderer() {
@@ -2289,6 +2294,9 @@ try {
           child.geometry.computeVertexNormals();
         }
       });
+      if (mysticForestEnv && mysticForestEnv.getStatus().loadedAssets.includes('rune_altar_01')) {
+        gltfCrystalGroup.visible = false;
+      }
       scene.add(gltfCrystalGroup);
       state.gltfStatus = 'GLB LOADER OK';
     },
@@ -2297,6 +2305,32 @@ try {
       showError('GLTFLoader parse gagal: ' + (err && err.message ? err.message : String(err)));
     }
   );
+
+  // Pasang susunan arena MYSTIC FOREST (non-blocking; otomatis fallback ke renderer lama bila gagal/timeout).
+  try {
+    mysticForestEnv = createMysticForestEnvironment({
+      scene,
+      loader,
+      assetsBaseUrl: ASSETS_BASE_URL,
+      groundMesh: ground,
+      gridHelper: grid,
+      fallbackCrystal: gltfCrystalGroup,
+      lights: { hemi, sun, rimLight },
+      initialQuality: state.quality,
+      onStatus: (envStatus) => {
+        if (envStatus && envStatus.loadedAssets && envStatus.loadedAssets.includes('rune_altar_01') && gltfCrystalGroup) {
+          gltfCrystalGroup.visible = false;
+        }
+        notifyHost('MYSTIC_FOREST_STATUS', envStatus);
+      },
+    });
+    mysticForestEnv.init().catch((envErr) => {
+      console.warn('[DenzThreePOC][MysticForest] Fallback ke renderer lama:', envErr);
+    });
+  } catch (envInitErr) {
+    console.warn('[DenzThreePOC][MysticForest] Inisialisasi gagal; renderer lama tetap aktif:', envInitErr);
+    mysticForestEnv = null;
+  }
 
   async function loadSinglePlayerActionClip(spec) {
     if (!heroMixer || !heroRoot || !state.heroHasRig || !spec) return false;
@@ -2639,6 +2673,7 @@ try {
         animationsCount: state.heroAnimations.length,
         loadedActionClips: Object.keys(state.loadedExternalClips),
         monster: monsterController ? monsterController.getStatus() : { ...state.monster },
+        mysticForest: mysticForestEnv ? mysticForestEnv.getStatus() : null,
         activeAnimation: state.activeAnimName,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
@@ -2692,6 +2727,9 @@ try {
     },
     getMonsterStatus() {
       return monsterController ? monsterController.getStatus() : { ...state.monster };
+    },
+    getMysticForestStatus() {
+      return mysticForestEnv ? mysticForestEnv.getStatus() : null;
     },
     registerWeaponAnimationOverride(weaponType, overrides) {
       const key = normalizeWeaponType(weaponType);
@@ -2953,8 +2991,15 @@ try {
       const speed = postureSpeed * mag;
       const vx = (fwdX * ny + rightX * nx) * speed * dt;
       const vz = (fwdZ * ny + rightZ * nx) * speed * dt;
-      p.x = Math.max(-25, Math.min(25, p.x + vx));
-      p.z = Math.max(-25, Math.min(25, p.z + vz));
+      let nextX = Math.max(-25, Math.min(25, p.x + vx));
+      let nextZ = Math.max(-25, Math.min(25, p.z + vz));
+      if (mysticForestEnv) {
+        const resolved = mysticForestEnv.resolveCircleCollision(nextX, nextZ, 0.45);
+        nextX = Math.max(-25, Math.min(25, resolved.x));
+        nextZ = Math.max(-25, Math.min(25, resolved.z));
+      }
+      p.x = nextX;
+      p.z = nextZ;
       p.yaw = Math.atan2(vx, vz);
     }
 
@@ -3007,6 +3052,9 @@ try {
       state.monster.x = monsterController.state.x;
       state.monster.z = monsterController.state.z;
       state.monster.aiState = monsterController.state.aiState;
+      if (mysticForestEnv && monsterController.root) {
+        monsterController.root.position.y = mysticForestEnv.getGroundY(state.monster.x, state.monster.z);
+      }
     }
 
     if (state.celebrationTimer > 0) {
@@ -3020,18 +3068,21 @@ try {
       spectatorMixer.update(dt);
     }
 
-    if (p.y > 0 || p.vy > 0) {
+    const groundFloorY = mysticForestEnv ? mysticForestEnv.getGroundY(p.x, p.z) : 0;
+    if (p.y > groundFloorY || p.vy > 0) {
       p.wasAirborne = true;
       p.y += p.vy * dt;
       p.vy -= 18 * dt;
-      if (p.y <= 0) {
-        p.y = 0;
+      if (p.y <= groundFloorY) {
+        p.y = groundFloorY;
         p.vy = 0;
         if (p.wasAirborne) {
           p.wasAirborne = false;
           p.landSquashTimer = 0.16;
         }
       }
+    } else {
+      p.y = groundFloorY;
     }
 
     playerGroup.position.set(p.x, p.y, p.z);

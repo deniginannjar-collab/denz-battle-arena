@@ -372,5 +372,110 @@
         "status": "belum_tersedia"
       }
     ]
+  },
+  "mystic_forest": {
+    "basePath": "models/env/mystic_forest/",
+    "layoutModule": "arena/mystic_forest_layout.js",
+    "placerModule": "arena/mystic_forest_placer.js",
+    "backdropPolicy": "Shader gradasi langit + FogExp2 + lighting sebagai utama; env_panorama_01.glb hanya opsional/fallback.",
+    "groundTextures": {
+      "basePath": "textures/env/mystic_forest/",
+      "format": "1K-JPG",
+      "optionalNonBlocking": true,
+      "files": {
+        "diffuse": "textures/env/mystic_forest/ground_moss_diff.jpg",
+        "normal": "textures/env/mystic_forest/ground_moss_nor.jpg",
+        "roughness": "textures/env/mystic_forest/ground_moss_rough.jpg"
+      },
+      "note": "Dipasang otomatis bila file ditemukan; jika belum tersedia loader tetap memakai material tanah prosedural tanpa memblokir load arena."
+    },
+    "assets": [
+      {
+        "id": "rune_altar_01",
+        "file": "rune_altar_01.glb",
+        "path": "models/env/mystic_forest/rune_altar_01.glb",
+        "role": "landmark_center_spawn",
+        "placement": "tengah arena / area spawn",
+        "instanced": false,
+        "minTier": "LOW",
+        "collision": false,
+        "collisionOptional": true,
+        "castShadow": true,
+        "receiveShadow": true,
+        "status": "tersedia"
+      },
+      {
+        "id": "ruin_arch_01",
+        "file": "ruin_arch_01.glb",
+        "fallbackFiles": ["%E2%80%8Bruin_arch_01.glb"],
+        "path": "models/env/mystic_forest/ruin_arch_01.glb",
+        "role": "landmark_gate",
+        "placement": "gerbang sisi jalur menuju altar",
+        "instanced": false,
+        "minTier": "LOW",
+        "collision": true,
+        "collisionMode": "pillar_pair",
+        "castShadow": true,
+        "receiveShadow": true,
+        "status": "perlu_verifikasi",
+        "note": "Nama file saat ini di repo diawali karakter zero-width space (\\u200b); auto-placer otomatis mencoba ruin_arch_01.glb lalu fallback URL-encoded."
+      },
+      {
+        "id": "rock_moss_01",
+        "file": "rock_moss_01.glb",
+        "path": "models/env/mystic_forest/rock_moss_01.glb",
+        "role": "perimeter_boundary_cliff",
+        "placement": "pembatas arena & tebing alami",
+        "instanced": false,
+        "minTier": "LOW",
+        "collision": true,
+        "castShadow": true,
+        "receiveShadow": true,
+        "status": "tersedia"
+      },
+      {
+        "id": "fern_01",
+        "file": "fern_01.glb",
+        "path": "models/env/mystic_forest/fern_01.glb",
+        "role": "vegetation_primary",
+        "placement": "vegetasi utama di sekeliling batu dan tepian jalur",
+        "instanced": true,
+        "minTier": "LOW",
+        "collision": false,
+        "castShadow": false,
+        "receiveShadow": false,
+        "instanceCounts": { "LOW": 28, "MEDIUM": 60, "HIGH": 96 },
+        "status": "tersedia"
+      },
+      {
+        "id": "fern_02",
+        "file": "fern_02.glb",
+        "path": "models/env/mystic_forest/fern_02.glb",
+        "role": "vegetation_variation",
+        "placement": "variasi pakis rimbun pada perangkat tier HIGH",
+        "instanced": true,
+        "minTier": "HIGH",
+        "collision": false,
+        "castShadow": false,
+        "receiveShadow": false,
+        "instanceCounts": { "LOW": 0, "MEDIUM": 0, "HIGH": 42 },
+        "status": "tersedia"
+      },
+      {
+        "id": "env_panorama_01",
+        "file": "env_panorama_01.glb",
+        "path": "models/env/mystic_forest/env_panorama_01.glb",
+        "role": "backdrop_optional_fallback",
+        "placement": "dome langit opsional / fallback backdrop",
+        "instanced": false,
+        "minTier": "HIGH",
+        "enabledByDefault": false,
+        "collision": false,
+        "castShadow": false,
+        "receiveShadow": false,
+        "status": "tersedia",
+        "note": "Default memakai shader gradasi langit + FogExp2 + lighting; panorama GLB hanya dimuat bila diaktifkan eksplisit."
+      }
+    ]
   }
 }
