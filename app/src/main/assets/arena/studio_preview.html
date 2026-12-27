@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DENZ Studio Character Preview</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+    }
+    #previewRoot {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: pan-y;
+      background: transparent;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://appassets.androidplatform.net/webjars/three/build/three.module.min.js",
+        "three/addons/": "https://appassets.androidplatform.net/webjars/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="previewRoot"></div>
+  <script type="module" src="https://appassets.androidplatform.net/assets/arena/studio_preview.js"></script>
+</body>
+</html>

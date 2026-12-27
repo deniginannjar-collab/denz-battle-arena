@@ -49,6 +49,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,11 +81,13 @@ import com.example.domain.model.StudioUiState
 import com.example.domain.model.TikTokConnectionStatus
 import com.example.domain.model.WorldRegion
 import com.example.ui.StudioViewModel
+import com.example.ui.components.CharacterPresetBustPortrait
 import com.example.ui.components.DenzGlassCard
 import com.example.ui.components.DenzStatusChip
 import com.example.ui.components.MiniJoystickIcon
 import com.example.ui.components.SoldierBustPortrait
 import com.example.ui.components.StudioForestBackgroundSlot
+import com.example.ui.components.characterAccentColor
 import com.example.ui.components.icon
 import com.example.ui.theme.DenzBronzeBright
 import com.example.ui.theme.DenzCrimson
@@ -113,6 +119,7 @@ fun StudioDashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  var capturedSoldierThumb by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 
   BoxWithConstraints(
     modifier =
@@ -203,35 +210,16 @@ fun StudioDashboardScreen(
         }
 
         val soldierHeight = (dashboardHeight * 0.34f).coerceIn(170.dp, 250.dp)
-        Box(
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(soldierHeight)
-              .testTag("hero_soldier_fixed_stage"),
-          contentAlignment = Alignment.BottomCenter,
-        ) {
-          Image(
-            painter = painterResource(id = R.drawable.hero_soldier_full),
-            contentDescription = "Karakter Utama Soldier",
-            contentScale = ContentScale.Fit,
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(soldierHeight)
-                .testTag("hero_soldier_full_image"),
-          )
-          // Subtle bottom gradient blend so scrolling controls slide cleanly beneath the hero stage.
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(26.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                  Brush.verticalGradient(
-                    listOf(Color.Transparent, Color(0xA608120F))
-                  )
-                ),
-          )
-        }
+        StudioCharacterPreviewStage(
+          preset = state.selectedCharacter,
+          celebrationTrigger = state.characterCelebrationTrigger,
+          stageHeight = soldierHeight,
+          onCharacterThumbnailReady = { readyPreset, bmp ->
+            if (readyPreset == ArenaCharacterPreset.SOLDIER) {
+              capturedSoldierThumb = bmp
+            }
+          },
+        )
       }
 
       // SCROLLABLE LOWER CONTROLS (Hero stays completely stationary above)
@@ -244,6 +232,7 @@ fun StudioDashboardScreen(
         item {
           CharacterSelectorPanel(
             selected = state.selectedCharacter,
+            activeThumbnail = capturedSoldierThumb,
             onSelect = { viewModel.selectCharacterPreset(it) },
             onCycle = { viewModel.cycleCharacterPreset(it) },
           )
@@ -367,6 +356,7 @@ fun StudioDashboardScreen(
         ) {
           HostWorldSummaryCard(
             state = state,
+            activeThumbnail = capturedSoldierThumb,
             modifier = Modifier.weight(1f),
           )
           PlayerQueueCard(
@@ -592,6 +582,7 @@ private fun AssetControlButton(
 @Composable
 private fun CharacterSelectorPanel(
   selected: ArenaCharacterPreset,
+  activeThumbnail: androidx.compose.ui.graphics.ImageBitmap?,
   onSelect: (ArenaCharacterPreset) -> Unit,
   onCycle: (Int) -> Unit,
 ) {
@@ -664,41 +655,81 @@ private fun CharacterSelectorPanel(
       ) {
         val compactCards = panelWidth < 370.dp
         ArenaCharacterPreset.entries.forEach { preset ->
-          val isActive = preset.isAvailable && preset == selected
+          val isAvailable = preset.isAvailable
+          val isActive = isAvailable && preset == selected
+          val presetAccent = characterAccentColor(preset)
           Box(
             modifier =
               Modifier.weight(1f)
                 .fillMaxSize()
                 .clip(RoundedCornerShape(9.dp))
-                .then(
-                  if (isActive) {
-                    Modifier.background(Color(0xE6142820))
-                      .border(
-                        width = 1.6.dp,
-                        brush = Brush.linearGradient(listOf(DenzBronzeBright, DenzEmerald, DenzBronzeBright)),
-                        shape = RoundedCornerShape(9.dp),
-                      )
-                  } else {
-                    Modifier
-                  }
-                )
                 .testTag("char_card_${preset.name.lowercase()}")
-                .clickable { onSelect(preset) },
+                .clickable(enabled = isAvailable) { onSelect(preset) },
           ) {
             if (isActive) {
-              SoldierBustPortrait(
-                contentDescription = preset.label,
-                modifier = Modifier.fillMaxSize(),
+              // Active slot uses bg_card_gold_corners + live 3D soldier_sf.glb thumbnail
+              Image(
+                painter = painterResource(id = R.drawable.bg_card_gold_corners),
+                contentDescription = "Bingkai Aktif ${preset.label}",
+                contentScale = ContentScale.FillBounds,
+                modifier =
+                  Modifier.fillMaxSize()
+                    .graphicsLayer {
+                      scaleX = 1.17f
+                      scaleY = 1.37f
+                    },
               )
+
               Box(
                 modifier =
                   Modifier.fillMaxSize()
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(
                       Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0x1808120F), Color(0xCC060D0B))
+                        listOf(Color(0xFF152520), Color(0xFF07110E))
                       )
+                    )
+                    .testTag("char_thumb_${preset.name.lowercase()}"),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (activeThumbnail != null) {
+                  Image(
+                    bitmap = activeThumbnail,
+                    contentDescription = "Thumbnail 3D ${preset.label} (${preset.modelFileName})",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                } else {
+                  // Sleek neutral dark-tactical stand-in while live 3D soldier_sf.glb snapshot renders
+                  Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = "Memuat preview 3D ${preset.label}",
+                    tint = DenzEmerald.copy(alpha = 0.65f),
+                    modifier = Modifier.size(28.dp).padding(bottom = 10.dp),
+                  )
+                }
+                Box(
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .background(
+                        Brush.verticalGradient(
+                          listOf(Color.Transparent, Color.Transparent, Color(0xC8050C0A))
+                        )
+                      ),
+                )
+              }
+
+              Box(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .border(
+                      width = 1.2.dp,
+                      brush = Brush.linearGradient(listOf(DenzBronzeBright, presetAccent, DenzBronzeBright)),
+                      shape = RoundedCornerShape(9.dp),
                     ),
               )
+
               Box(
                 modifier =
                   Modifier.align(Alignment.TopEnd)
@@ -716,40 +747,70 @@ private fun CharacterSelectorPanel(
                   modifier = Modifier.size(10.dp),
                 )
               }
+
+              Text(
+                text = preset.label.uppercase(),
+                fontFamily = SpaceGroteskFontFamily,
+                fontSize = if (compactCards) 7.0.sp else 8.1.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                modifier =
+                  Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp),
+              )
             } else {
-              // Inactive slot uses modular R.drawable.bg_card_karakter_inactive (solid bbox 83.2%)
+              // Empty/locked slot uses bg_card_karakter_inactive + "+" icon + label + KOSONG
               Image(
                 painter = painterResource(id = R.drawable.bg_card_karakter_inactive),
-                contentDescription = "Slot ${preset.label} belum aktif",
+                contentDescription = "Slot ${preset.label} kosong",
                 contentScale = ContentScale.FillBounds,
                 modifier =
                   Modifier.fillMaxSize()
                     .graphicsLayer {
                       scaleX = 1.21f
                       scaleY = 1.21f
-                      alpha = 0.88f
+                      alpha = 0.85f
                     },
               )
-              Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = "Slot Kosong",
-                tint = Color(0xFFD5E0DC),
-                modifier = Modifier.align(Alignment.Center).padding(bottom = 12.dp).size(16.dp),
-              )
+              Column(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .testTag("char_empty_${preset.name.lowercase()}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Spacer(Modifier.height(2.dp))
+                Icon(
+                  imageVector = Icons.Filled.Add,
+                  contentDescription = "Slot Kosong",
+                  tint = Color(0xFF9EB0AA),
+                  modifier = Modifier.size(16.dp),
+                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text(
+                    text = preset.label.uppercase(),
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = if (compactCards) 6.6.sp else 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFB8C7C1),
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                  Text(
+                    text = "KOSONG",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 5.8.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF7D918A),
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
             }
-
-            Text(
-              text = preset.label.uppercase(),
-              fontFamily = SpaceGroteskFontFamily,
-              fontSize = if (compactCards) 7.1.sp else 8.2.sp,
-              fontWeight = FontWeight.Bold,
-              color = if (isActive) Color.White else Color(0xFFEDF3EF),
-              maxLines = 1,
-              softWrap = false,
-              modifier =
-                Modifier.align(Alignment.BottomCenter)
-                  .padding(bottom = 3.dp),
-            )
           }
         }
       }
@@ -908,6 +969,7 @@ private fun GoldCornersAssetCard(
 @Composable
 private fun HostWorldSummaryCard(
   state: StudioUiState,
+  activeThumbnail: androidx.compose.ui.graphics.ImageBitmap?,
   modifier: Modifier = Modifier,
 ) {
   GoldCornersAssetCard(
@@ -960,14 +1022,31 @@ private fun HostWorldSummaryCard(
           )
         }
 
-        SoldierBustPortrait(
-          contentDescription = "Foto Profil Host",
+        Box(
           modifier =
             Modifier.size(44.dp)
               .clip(CircleShape)
-              .border(1.4.dp, DenzBronzeBright, CircleShape)
+              .background(Color(0xFF10211C))
+              .border(1.4.dp, characterAccentColor(state.selectedCharacter), CircleShape)
               .testTag("host_avatar_photo"),
-        )
+          contentAlignment = Alignment.Center,
+        ) {
+          if (activeThumbnail != null) {
+            Image(
+              bitmap = activeThumbnail,
+              contentDescription = "Foto Profil Host",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Filled.Person,
+              contentDescription = "Foto Profil Host",
+              tint = DenzEmerald.copy(alpha = 0.78f),
+              modifier = Modifier.size(24.dp),
+            )
+          }
+        }
       }
     }
   }

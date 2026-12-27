@@ -229,10 +229,13 @@ const state = {
   weaponVisible: true,
   muzzleFlashTimer: 0,
   recoilAmount: 0,
+  recoilPosZ: 0,
+  recoilPitchX: 0,
   cameraShake: 0,
   aimHoldTimer: 0,
   aimBlendWeight: 0,
   firearmGuardLoggedFor: new Set(),
+  glbDiagLogged: new Set(),
   spectatorReady: false,
   spectatorClip: null,
   celebrationActive: false,
@@ -291,7 +294,9 @@ let spectatorMixer = null;
 let spectatorAction = null;
 let weaponSocketRight = null;
 let weaponPivot = null;
+let heroRightShoulderBone = null;
 let heroRightArmBone = null;
+let heroRightForeArmBone = null;
 let heroRightHandBone = null;
 const weaponMeshes = new Map();
 const weaponMuzzleFlashes = [];
@@ -632,18 +637,75 @@ function getWeaponInfo() {
   };
 }
 
+const FIREARM_CLIP_PATTERN = /shoot|fire|gun|pistol|rifle|shotgun|aim/i;
 const MELEE_CLIP_PATTERN = /attack|slash|swing|sword|blade|strike|cleave|melee/i;
 
 function isFirearmClipCompatible(clipName) {
   if (!clipName) return false;
   if (MELEE_CLIP_PATTERN.test(clipName)) return false;
-  return /shoot|fire|gun|pistol|rifle|shotgun|aim/i.test(clipName);
+  return FIREARM_CLIP_PATTERN.test(clipName);
 }
 
 function findArmBone(bones, names) {
   const lowered = names.map((n) => n.toLowerCase());
   return bones.find((b) => lowered.includes(String(b.name || '').trim().toLowerCase())) || null;
 }
+
+function buildGlbDiagnostics() {
+  const animationNames = state.heroAnimations.map((a) => a.name);
+  const boneNames = state.heroBones.map((b) => b.name);
+  const fireClips = animationNames.filter((name) => isFirearmClipCompatible(name));
+  const meleeClips = animationNames.filter((name) => MELEE_CLIP_PATTERN.test(name));
+  return {
+    model: state.heroModelLabel || 'unknown',
+    animationsCount: animationNames.length,
+    animations: animationNames,
+    hasFireClip: fireClips.length > 0,
+    fireClips,
+    meleeClipsBlockedForFirearm: meleeClips,
+    bonesCount: boneNames.length,
+    bones: boneNames,
+    aimBones: {
+      rightShoulder: heroRightShoulderBone ? heroRightShoulderBone.name : null,
+      rightArm: heroRightArmBone ? heroRightArmBone.name : null,
+      rightForeArm: heroRightForeArmBone ? heroRightForeArmBone.name : null,
+      rightHand: heroRightHandBone ? heroRightHandBone.name : null,
+    },
+  };
+}
+
+function logActiveGlbDiagnosticsOnce(modelLabel, bones, animations) {
+  const animNames = (animations || []).map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
+  const boneNames = (bones || []).map((b) => (typeof b === 'string' ? b : b.name)).filter(Boolean);
+  const diagKey = `${modelLabel || 'unknown'}::${animNames.join('|')}::${boneNames.length}`;
+  if (state.glbDiagLogged.has(diagKey)) return null;
+  state.glbDiagLogged.add(diagKey);
+
+  const fireClips = animNames.filter((name) => isFirearmClipCompatible(name));
+  const hasFireClip = fireClips.length > 0;
+  const payload = {
+    model: modelLabel || 'unknown',
+    hasFireClip,
+    fireClips,
+    animations: animNames,
+    bones: boneNames,
+  };
+  console.log(
+    `[DenzThreePOC][GLB-Diagnostics] model=${payload.model}, hasFireClip=${hasFireClip}, fireClips=[${fireClips.join(', ')}], animations(${animNames.length})=[${animNames.join(', ')}]`
+  );
+  console.log(
+    `[DenzThreePOC][GLB-Bones] model=${payload.model}, total=${boneNames.length}, bones=[${boneNames.join(', ')}]`
+  );
+  notifyHost('DIAG', {
+    message: hasFireClip
+      ? `GLB ${payload.model}: clip tembak ditemukan (${fireClips.join(', ')})`
+      : `GLB ${payload.model}: tidak ada clip fire/shoot/aim (${animNames.length} clip, ${boneNames.length} bone) — aim prosedural aktif`,
+    error: false,
+  });
+  return payload;
+}
+
+const bulletRaycaster = new THREE.Raycaster();
 
 function spawnBulletTracer() {
   if (!scene || !state.weaponVisible || state.weaponType === 'none') return;
@@ -665,18 +727,29 @@ function spawnBulletTracer() {
   const range = state.weaponType === 'rifle' ? 14.0 : (state.weaponType === 'pistol' ? 11.0 : 8.5);
   const pelletCount = state.weaponType === 'shotgun' ? 4 : 1;
   const baseSpread = state.weaponType === 'shotgun' ? 0.09 : (state.weaponType === 'pistol' ? 0.018 : 0.012);
+  const rayTargets = monsterMesh ? [monsterMesh] : [];
 
   for (let i = 0; i < pelletCount; i++) {
     const spreadAngle = (Math.random() - 0.5) * 2 * baseSpread;
     const cosS = Math.cos(spreadAngle);
     const sinS = Math.sin(spreadAngle);
-    const dirX = fwdX * cosS - fwdZ * sinS;
-    const dirZ = fwdX * sinS + fwdZ * cosS;
-    const endPos = new THREE.Vector3(
-      startPos.x + dirX * range,
-      startPos.y + (Math.random() - 0.5) * (state.weaponType === 'shotgun' ? 0.45 : 0.08),
-      startPos.z + dirZ * range
-    );
+    const dirVec = new THREE.Vector3(
+      fwdX * cosS - fwdZ * sinS,
+      (Math.random() - 0.5) * (state.weaponType === 'shotgun' ? 0.055 : 0.008),
+      fwdX * sinS + fwdZ * cosS
+    ).normalize();
+
+    let endPos = new THREE.Vector3().copy(startPos).addScaledVector(dirVec, range);
+    if (rayTargets.length > 0) {
+      bulletRaycaster.set(startPos, dirVec);
+      bulletRaycaster.near = 0.05;
+      bulletRaycaster.far = range;
+      const hits = bulletRaycaster.intersectObjects(rayTargets, false);
+      if (hits.length > 0 && hits[0].point) {
+        endPos.copy(hits[0].point);
+        state.monster.hitFlash = Math.max(state.monster.hitFlash, 0.22);
+      }
+    }
 
     const delta = new THREE.Vector3().subVectors(endPos, startPos);
     const length = Math.max(0.2, delta.length());
@@ -700,6 +773,8 @@ function triggerMuzzleFlashAndRecoil() {
   state.muzzleFlashTimer = 0.095;
   const power = state.weaponType === 'shotgun' ? 1.0 : (state.weaponType === 'rifle' ? 0.72 : 0.52);
   state.recoilAmount = power;
+  state.recoilPosZ = -power * 0.068;
+  state.recoilPitchX = -power * 0.18;
   state.cameraShake = Math.max(state.cameraShake, power * 0.85);
   state.aimHoldTimer = 1.25;
   for (const flash of weaponMuzzleFlashes) {
@@ -825,6 +900,19 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
 
   const targetScale = Math.max(0.1, Number(timeScale) || 1.0);
   if (!clipKey) return state.activeAnimName;
+
+  if (
+    state.weaponVisible &&
+    state.weaponType !== 'none' &&
+    state.player.fireTimer > 0 &&
+    MELEE_CLIP_PATTERN.test(clipKey)
+  ) {
+    if (!state.firearmGuardLoggedFor.has(`${state.weaponType}:${clipKey}`)) {
+      state.firearmGuardLoggedFor.add(`${state.weaponType}:${clipKey}`);
+      console.log(`[DenzThreePOC][FirearmGuard] Blocked melee clip "${clipKey}" during active firearm "${state.weaponType}" fire.`);
+    }
+    return state.activeAnimName;
+  }
 
   const nextAction = heroActions.get(clipKey);
   if (!nextAction) return null;
@@ -1088,7 +1176,10 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
 
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
   heroRightHandBone = rightHandBone;
+  heroRightShoulderBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightShoulder', 'RightShoulder']) : null;
   heroRightArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']) : null;
+  heroRightForeArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']) : null;
+  logActiveGlbDiagnosticsOnce(modelLabel, bones, state.heroAnimations);
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
   const invScale = heroRoot.scale.x > 0.0001 ? (1.0 / heroRoot.scale.x) : 1.0;
@@ -1267,6 +1358,7 @@ try {
         );
       });
     }
+    logActiveGlbDiagnosticsOnce(state.heroModelLabel || 'hero_glb', state.heroBones, state.heroAnimations);
   }
 
   function parseHeroCandidate(candidate, startTs) {
@@ -1450,6 +1542,11 @@ try {
     },
     getAnimationMapping() {
       return { ...ANIMATION_EVENT_MAP };
+    },
+    dumpGlbStructure() {
+      const diag = buildGlbDiagnostics();
+      console.log('[DenzThreePOC][GLB-Dump]', JSON.stringify(diag));
+      return diag;
     },
     setWeapon(type) {
       return setWeapon(type);
@@ -1807,34 +1904,48 @@ try {
 
     // Axis-agnostic upper-body forward aim pose overlay after heroMixer.update(dt)
     const shouldAim = state.weaponVisible && state.weaponType !== 'none' && !p.isDead && state.aimHoldTimer > 0 && p.defendTimer <= 0 && p.emoteTimer <= 0;
-    const targetAimWeight = shouldAim ? 0.72 : 0.0;
+    const targetAimWeight = shouldAim ? 0.78 : 0.0;
     state.aimBlendWeight += (targetAimWeight - state.aimBlendWeight) * Math.min(1, dt * 12);
-    if (heroRightArmBone && heroRightHandBone && state.aimBlendWeight > 0.01) {
-      heroRightArmBone.updateWorldMatrix(true, false);
-      heroRightHandBone.updateWorldMatrix(true, false);
-      const shoulderWorld = new THREE.Vector3();
-      const handWorld = new THREE.Vector3();
-      heroRightArmBone.getWorldPosition(shoulderWorld);
-      heroRightHandBone.getWorldPosition(handWorld);
-      const curDir = new THREE.Vector3().subVectors(handWorld, shoulderWorld);
-      if (curDir.lengthSq() > 0.0001) {
+    if (heroRightHandBone && state.aimBlendWeight > 0.01) {
+      const aimDir = new THREE.Vector3(
+        Math.sin(p.yaw),
+        0.05 + state.recoilAmount * 0.14,
+        Math.cos(p.yaw)
+      ).normalize();
+
+      const applyBoneAimAssist = (bone, targetChild, blendFactor) => {
+        if (!bone || !targetChild || blendFactor <= 0.005) return;
+        bone.updateWorldMatrix(true, false);
+        targetChild.updateWorldMatrix(true, false);
+        const boneWorld = new THREE.Vector3();
+        const childWorld = new THREE.Vector3();
+        bone.getWorldPosition(boneWorld);
+        targetChild.getWorldPosition(childWorld);
+        const curDir = new THREE.Vector3().subVectors(childWorld, boneWorld);
+        if (curDir.lengthSq() <= 0.0001) return;
         curDir.normalize();
-        const aimDir = new THREE.Vector3(
-          Math.sin(p.yaw),
-          0.06 + state.recoilAmount * 0.14,
-          Math.cos(p.yaw)
-        ).normalize();
         const deltaWorldQuat = new THREE.Quaternion().setFromUnitVectors(curDir, aimDir);
         const curWorldQuat = new THREE.Quaternion();
-        heroRightArmBone.getWorldQuaternion(curWorldQuat);
+        bone.getWorldQuaternion(curWorldQuat);
         const targetWorldQuat = deltaWorldQuat.multiply(curWorldQuat);
         const parentWorldQuat = new THREE.Quaternion();
-        if (heroRightArmBone.parent) {
-          heroRightArmBone.parent.getWorldQuaternion(parentWorldQuat);
+        if (bone.parent) {
+          bone.parent.getWorldQuaternion(parentWorldQuat);
           parentWorldQuat.invert();
         }
         const targetLocalQuat = parentWorldQuat.multiply(targetWorldQuat);
-        heroRightArmBone.quaternion.slerp(targetLocalQuat, state.aimBlendWeight);
+        bone.quaternion.slerp(targetLocalQuat, blendFactor);
+      };
+
+      // Light shoulder bracing -> primary upper-arm aim -> forearm barrel leveling
+      if (heroRightShoulderBone && heroRightArmBone) {
+        applyBoneAimAssist(heroRightShoulderBone, heroRightArmBone, state.aimBlendWeight * 0.24);
+      }
+      if (heroRightArmBone) {
+        applyBoneAimAssist(heroRightArmBone, heroRightHandBone, state.aimBlendWeight * 0.72);
+      }
+      if (heroRightForeArmBone) {
+        applyBoneAimAssist(heroRightForeArmBone, heroRightHandBone, state.aimBlendWeight * 0.45);
       }
     }
 
@@ -1862,16 +1973,19 @@ try {
     if (state.recoilAmount > 0) {
       state.recoilAmount = Math.max(0, state.recoilAmount - dt * 8.5);
     }
+    const recoilLerp = Math.min(1, dt * 11.5);
+    state.recoilPosZ += (0 - state.recoilPosZ) * recoilLerp;
+    state.recoilPitchX += (0 - state.recoilPitchX) * recoilLerp;
     if (weaponSocketRight) {
-      // Crisp procedural kickback along z + upward muzzle pitch on weaponSocketRight
-      weaponSocketRight.position.z = weaponBasePos.z - state.recoilAmount * 0.055;
+      // Crisp procedural kickback along z + upward muzzle pitch with smooth lerp recovery
+      weaponSocketRight.position.z = weaponBasePos.z + state.recoilPosZ;
       if (state.socketMode === 'BONE_RIGHT_HAND') {
-        weaponSocketRight.rotation.x = weaponBaseRot.x - state.recoilAmount * 0.14;
+        weaponSocketRight.rotation.x = weaponBaseRot.x + state.recoilPitchX;
       }
     }
     if (weaponPivot) {
-      weaponPivot.position.z = -state.recoilAmount * 0.048;
-      weaponPivot.rotation.x = -state.recoilAmount * 0.18;
+      weaponPivot.position.z = state.recoilPosZ * 0.72;
+      weaponPivot.rotation.x = state.recoilPitchX * 1.05;
     }
 
     if (gltfCrystalGroup) {

@@ -299,9 +299,12 @@ class ArenaLandscapeUiTest {
     composeRule.onNodeWithTag("btn_arena_defend").assertIsDisplayed()
     composeRule.onNodeWithTag("btn_arena_attack").assertIsDisplayed()
 
-    // Weapon slot switching (full SHOTGUN label, vertical right-middle column clear of Jump & utility row)
+    // Weapon slot switching (full SHOTGUN label, compact horizontal BottomCenter bar clear of Joystick & Fire/Jump cluster)
     composeRule.onNodeWithText("SHOTGUN").assertIsDisplayed()
+    val joyBounds = composeRule.onNodeWithTag("virtual_joystick").fetchSemanticsNode().boundsInRoot
     val pistolBounds = composeRule.onNodeWithTag("arena_weapon_slot_pistol").fetchSemanticsNode().boundsInRoot
+    val rifleBounds = composeRule.onNodeWithTag("arena_weapon_slot_rifle").fetchSemanticsNode().boundsInRoot
+    val shotgunBounds = composeRule.onNodeWithTag("arena_weapon_slot_shotgun").fetchSemanticsNode().boundsInRoot
     val unarmedBounds = composeRule.onNodeWithTag("arena_weapon_slot_none").fetchSemanticsNode().boundsInRoot
     val jumpBounds = composeRule.onNodeWithTag("btn_arena_jump").fetchSemanticsNode().boundsInRoot
     val fireBounds = composeRule.onNodeWithTag("btn_arena_attack").fetchSemanticsNode().boundsInRoot
@@ -310,9 +313,16 @@ class ArenaLandscapeUiTest {
     val medkitBounds = composeRule.onNodeWithTag("btn_use_elixir").fetchSemanticsNode().boundsInRoot
     val endBounds = composeRule.onNodeWithTag("arena_exit_to_studio").fetchSemanticsNode().boundsInRoot
     assertTrue("Top-right controls must fit without clipping", endBounds.right <= 801f)
-    assertTrue("Weapon column should stack vertically", pistolBounds.bottom <= unarmedBounds.top + 1f)
-    assertTrue("Weapon column must sit above Jump button", unarmedBounds.bottom <= jumpBounds.top + 2f)
-    assertTrue("Utility row must sit left of weapon column", medkitBounds.right <= pistolBounds.left + 2f)
+    assertTrue("Weapon slots should align in one horizontal row", kotlin.math.abs(pistolBounds.top - unarmedBounds.top) < 2f)
+    assertTrue(
+      "Weapon slots should order left-to-right PISTOL -> RIFLE -> SHOTGUN -> KOSONG",
+      pistolBounds.right <= rifleBounds.left + 2f &&
+        rifleBounds.right <= shotgunBounds.left + 2f &&
+        shotgunBounds.right <= unarmedBounds.left + 2f
+    )
+    assertTrue("Bottom-center weapon bar must clear Joystick", pistolBounds.left >= joyBounds.right - 2f)
+    assertTrue("Bottom-center weapon bar must clear Nova/Fire cluster", unarmedBounds.right <= novaBounds.left + 2f)
+    assertTrue("Utility row must sit above Jump button", medkitBounds.bottom <= jumpBounds.top + 2f)
     assertTrue("Defend must sit left of Fire", defendBounds.right <= fireBounds.left + 2f)
     assertTrue("Nova must sit left of Defend", novaBounds.right <= defendBounds.left + 2f)
     assertTrue("Jump must sit above Fire", jumpBounds.bottom <= fireBounds.top + 2f)
@@ -365,10 +375,18 @@ class ArenaLandscapeUiTest {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
     assertTrue(pocJs.contains("isFirearmClipCompatible"))
+    assertTrue(pocJs.contains("MELEE_CLIP_PATTERN"))
     assertTrue(pocJs.contains("spawnBulletTracer"))
+    assertTrue(pocJs.contains("Raycaster"))
     assertTrue(pocJs.contains("aimHoldTimer"))
     assertTrue(pocJs.contains("cameraShake"))
     assertTrue(pocJs.contains("FirearmGuard"))
+    assertTrue(pocJs.contains("dumpGlbStructure"))
+    assertTrue(pocJs.contains("logActiveGlbDiagnosticsOnce"))
+    assertTrue(pocJs.contains("RightShoulder"))
+    assertTrue(pocJs.contains("RightForeArm"))
+    assertTrue(pocJs.contains("recoilPosZ"))
+    assertTrue(pocJs.contains("recoilPitchX"))
   }
 
   @Test
@@ -517,14 +535,37 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue("Hero soldier should be proportional", heroBoundsBeforeScroll.height in (bgBounds.height * 0.24f)..(bgBounds.height * 0.37f))
     assertTrue("Fixed hero stage should sit above PILIH KARAKTER", heroBoundsBeforeScroll.top < panelBounds.top)
 
-    // Character selector panel: only SOLDIER is active with checkmark; empty slots keep SOLDIER active
+    // Character selector panel: ONLY SOLDIER is active (live 3D thumbnail slot); others are empty/locked (+ KOSONG)
     composeRule.onNodeWithTag("panel_select_character").assertIsDisplayed()
+    composeRule.onNodeWithTag("char_thumb_soldier", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("char_check_soldier", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("char_empty_explorer", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("char_empty_scout", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("char_empty_medic", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("char_check_explorer", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("char_check_scout", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("char_check_medic", useUnmergedTree = true).assertDoesNotExist()
+    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+
+    // Clicking empty slots must NOT change selectedCharacter or trigger celebration emote
     composeRule.onNodeWithTag("char_card_explorer").performClick()
     assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+    composeRule.onNodeWithTag("studio_celebration_badge").assertDoesNotExist()
+
+    composeRule.onNodeWithTag("char_card_scout").performClick()
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+
+    composeRule.onNodeWithTag("char_card_medic").performClick()
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+
+    // Tapping active SOLDIER slot triggers celebration cleanly
+    composeRule.onNodeWithTag("char_card_soldier").performClick()
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
+    composeRule.onNodeWithTag("studio_celebration_badge").assertIsDisplayed()
 
     // Control buttons (START, PAUSE, END) aligned in 1 horizontal row
     val startBounds = composeRule.onNodeWithTag("btn_start_session").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -586,6 +627,43 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     vm2.attachPreferences(context)
     assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm2.uiState.value.selectedCharacter)
     assertEquals(com.example.domain.model.ArenaWeaponType.SHOTGUN, vm2.uiState.value.arenaWeapon)
+  }
+
+  @Test
+  fun studioSoldierUsesRealGlbAndOtherSlotsStayEmptyAndLocked() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val models = context.assets.list("models")?.toSet() ?: emptySet()
+
+    val soldier = com.example.domain.model.ArenaCharacterPreset.SOLDIER
+    assertTrue("SOLDIER must be available", soldier.isAvailable)
+    assertTrue("SOLDIER GLB must exist", models.contains(soldier.modelFileName))
+
+    listOf(
+      com.example.domain.model.ArenaCharacterPreset.EXPLORER,
+      com.example.domain.model.ArenaCharacterPreset.SCOUT,
+      com.example.domain.model.ArenaCharacterPreset.MEDIC,
+    ).forEach { emptyPreset ->
+      assertTrue("${emptyPreset.name} must remain empty/locked", !emptyPreset.isAvailable)
+      assertEquals("", emptyPreset.modelFileName)
+    }
+
+    val vm = StudioViewModel()
+    vm.selectCharacterPreset(com.example.domain.model.ArenaCharacterPreset.EXPLORER)
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
+    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+
+    val previewHtmlResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse(com.example.engine.ArenaWebAssetResolver.STUDIO_PREVIEW_URL),
+    )
+    assertEquals(200, previewHtmlResp?.statusCode)
+    assertEquals("text/html", previewHtmlResp?.mimeType)
+
+    val previewJs = context.assets.open("arena/studio_preview.js").bufferedReader().use { it.readText() }
+    assertTrue(previewJs.contains("capturePortraitThumbnail"))
+    assertTrue(previewJs.contains("THUMBNAIL"))
+    assertTrue(previewJs.contains("triggerCelebration"))
+    assertTrue(previewJs.contains("returnToIdle"))
   }
 }
 

@@ -116,6 +116,54 @@ fun StudioForestBackgroundSlot(modifier: Modifier = Modifier) {
   }
 }
 
+fun characterAccentColor(preset: com.example.domain.model.ArenaCharacterPreset): Color =
+  when (preset) {
+    com.example.domain.model.ArenaCharacterPreset.SOLDIER -> DenzEmerald
+    com.example.domain.model.ArenaCharacterPreset.EXPLORER -> DenzGold
+    com.example.domain.model.ArenaCharacterPreset.SCOUT -> Color(0xFF38BDF8)
+    com.example.domain.model.ArenaCharacterPreset.MEDIC -> Color(0xFFF472B6)
+  }
+
+fun characterPortraitColorFilter(
+  preset: com.example.domain.model.ArenaCharacterPreset,
+): androidx.compose.ui.graphics.ColorFilter? =
+  when (preset) {
+    com.example.domain.model.ArenaCharacterPreset.SOLDIER -> null
+    com.example.domain.model.ArenaCharacterPreset.EXPLORER ->
+      androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+        androidx.compose.ui.graphics.ColorMatrix(
+          floatArrayOf(
+            1.10f, 0.08f, 0.0f, 0f, 12f,
+            0.04f, 0.98f, 0.0f, 0f, 4f,
+            0.0f, 0.0f, 0.80f, 0f, -8f,
+            0f, 0f, 0f, 1f, 0f,
+          )
+        )
+      )
+    com.example.domain.model.ArenaCharacterPreset.SCOUT ->
+      androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+        androidx.compose.ui.graphics.ColorMatrix(
+          floatArrayOf(
+            0.82f, 0.0f, 0.06f, 0f, -6f,
+            0.04f, 1.02f, 0.12f, 0f, 4f,
+            0.0f, 0.12f, 1.18f, 0f, 16f,
+            0f, 0f, 0f, 1f, 0f,
+          )
+        )
+      )
+    com.example.domain.model.ArenaCharacterPreset.MEDIC ->
+      androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+        androidx.compose.ui.graphics.ColorMatrix(
+          floatArrayOf(
+            1.08f, 0.04f, 0.08f, 0f, 10f,
+            0.02f, 0.92f, 0.08f, 0f, 0f,
+            0.06f, 0.02f, 1.06f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f,
+          )
+        )
+      )
+  }
+
 /**
  * Cropped head-and-shoulders portrait from the real R.drawable.hero_soldier_full asset.
  */
@@ -124,6 +172,21 @@ fun SoldierBustPortrait(
   contentDescription: String?,
   modifier: Modifier = Modifier,
 ) {
+  CharacterPresetBustPortrait(
+    preset = com.example.domain.model.ArenaCharacterPreset.SOLDIER,
+    contentDescription = contentDescription,
+    modifier = modifier,
+  )
+}
+
+@Composable
+fun CharacterPresetBustPortrait(
+  preset: com.example.domain.model.ArenaCharacterPreset,
+  contentDescription: String?,
+  modifier: Modifier = Modifier,
+  dimmed: Boolean = false,
+) {
+  val accent = characterAccentColor(preset)
   Box(
     modifier = modifier.background(Color(0xFF10211C)),
     contentAlignment = Alignment.TopCenter,
@@ -133,6 +196,8 @@ fun SoldierBustPortrait(
       contentDescription = contentDescription,
       contentScale = ContentScale.Crop,
       alignment = Alignment.TopCenter,
+      colorFilter = characterPortraitColorFilter(preset),
+      alpha = if (dimmed) 0.78f else 1.0f,
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
@@ -140,6 +205,20 @@ fun SoldierBustPortrait(
             scaleY = 2.05f
             transformOrigin = TransformOrigin(0.5f, 0.08f)
           },
+    )
+    // Subtle top rim tint matching each character role accent
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(
+                accent.copy(alpha = if (dimmed) 0.10f else 0.22f),
+                Color.Transparent,
+                Color(0xBB060D0B),
+              )
+            )
+          ),
     )
   }
 }

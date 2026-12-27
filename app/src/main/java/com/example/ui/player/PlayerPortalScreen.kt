@@ -128,14 +128,15 @@ private fun PlayerJoinLobby(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           ArenaCharacterPreset.entries.forEach { preset ->
-            val selected = preset.isAvailable && selectedPreset == preset
+            val isAvailable = preset.isAvailable
+            val selected = isAvailable && selectedPreset == preset
             Surface(
               shape = RoundedCornerShape(10.dp),
               color = if (selected) DenzEmerald.copy(alpha = 0.2f) else DenzDeepSpace,
-              border = BorderStroke(1.2.dp, if (selected) DenzBronzeBright else DenzGlassBorder.copy(alpha = 0.55f)),
-              modifier = Modifier.weight(1f).height(64.dp).clickable {
+              border = BorderStroke(1.2.dp, if (selected) DenzBronzeBright else DenzGlassBorder.copy(alpha = 0.45f)),
+              modifier = Modifier.weight(1f).height(64.dp).clickable(enabled = isAvailable) {
                 viewModel.selectCharacterPreset(preset)
-                if (preset.isAvailable) selectedPreset = preset
+                selectedPreset = preset
               },
             ) {
               Column(
@@ -149,14 +150,25 @@ private fun PlayerJoinLobby(
                   tint = if (selected) DenzEmerald else DenzTextMuted,
                   modifier = Modifier.size(16.dp),
                 )
-                Text(
-                  text = preset.label.uppercase(),
-                  fontSize = 8.8.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = if (selected) DenzBronzeBright else DenzTextSecondary,
-                  maxLines = 1,
-                  softWrap = false,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text(
+                    text = preset.label.uppercase(),
+                    fontSize = 8.2.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) DenzBronzeBright else DenzTextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                  if (!isAvailable) {
+                    Text(
+                      text = "KOSONG",
+                      fontSize = 6.2.sp,
+                      color = DenzTextMuted,
+                      maxLines = 1,
+                      softWrap = false,
+                    )
+                  }
+                }
               }
             }
           }

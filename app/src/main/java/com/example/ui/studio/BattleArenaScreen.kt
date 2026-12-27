@@ -379,21 +379,21 @@ fun BattleArenaScreen(
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 22.dp),
           )
 
-          // --- RIGHT-MIDDLE: Vertical Weapon Column below top-right camera/zoom/settings icons ---
+          // --- BOTTOM-CENTER: Compact Horizontal Weapon Slot Bar (clear of Joystick & Fire/Jump cluster) ---
           TacticalWeaponSlots(
             activeWeapon = state.arenaWeapon,
-            vertical = true,
+            vertical = false,
             onSelectWeapon = { weapon ->
               viewModel.setArenaWeapon(weapon)
               if (weapon.wireId == "none") controller.hideWeapon()
               else controller.setWeapon(weapon.wireId)
             },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
           )
 
-          // --- RIGHT-LOWER UTILITY ROW: Medkit (TopEnd badge), Backpack, Interact, Revive (left of Jump & weapon col) ---
+          // --- RIGHT-LOWER UTILITY ROW: Revive, Interact, Backpack, Medkit (TopEnd badge) aligned above Jump ---
           Row(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 104.dp, bottom = 136.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 162.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {

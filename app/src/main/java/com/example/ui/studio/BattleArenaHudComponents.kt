@@ -607,6 +607,9 @@ fun TacticalWeaponSlots(
       ArenaWeaponType.UNARMED,
     )
 
+  val slotTouchWidth = if (vertical) 78.dp else 70.dp
+  val slotVisualWidth = if (vertical) 76.dp else 68.dp
+
   val slotContent: @Composable (ArenaWeaponType) -> Unit = { weapon ->
     val isSelected = weapon == activeWeapon
     val slotLabel =
@@ -621,14 +624,14 @@ fun TacticalWeaponSlots(
       modifier =
         Modifier.minimumInteractiveComponentSize()
           .height(48.dp)
-          .width(78.dp)
+          .width(slotTouchWidth)
           .testTag("arena_weapon_slot_${weapon.wireId}")
           .clickable { onSelectWeapon(weapon) },
       contentAlignment = Alignment.Center,
     ) {
       Box(
         modifier =
-          Modifier.width(76.dp)
+          Modifier.width(slotVisualWidth)
             .height(30.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(Color.Black.copy(alpha = 0.35f)),
@@ -679,7 +682,7 @@ fun TacticalWeaponSlots(
   } else {
     Row(
       modifier = modifier,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       weapons.forEach { slotContent(it) }

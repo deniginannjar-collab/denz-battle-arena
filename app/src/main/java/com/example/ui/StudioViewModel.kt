@@ -316,8 +316,7 @@ class StudioViewModel : ViewModel() {
     if (!preset.isAvailable) {
       _uiState.update { cur ->
         cur.copy(
-          selectedCharacter = ArenaCharacterPreset.SOLDIER,
-          statusBannerMessage = "Slot ${preset.label} masih kosong — karakter aktif sementara: Soldier.",
+          statusBannerMessage = "Slot ${preset.label} masih kosong — karakter aktif: ${cur.selectedCharacter.label}.",
         )
       }
       return
@@ -340,17 +339,23 @@ class StudioViewModel : ViewModel() {
         )
       cur.copy(
         selectedCharacter = preset,
+        characterCelebrationTrigger = cur.characterCelebrationTrigger + 1,
         hostPlayer = cur.hostPlayer.copy(appearance = nextAppearance),
         participantPlayer = cur.participantPlayer.copy(appearance = nextGuestAppearance),
-        statusBannerMessage = "Karakter ${preset.label} (${preset.roleTag}) dipilih & disimpan.",
+        statusBannerMessage = "Karakter ${preset.label} (${preset.roleTag}) dipilih — ${preset.celebrationLabel}",
       )
     }
   }
 
   fun cycleCharacterPreset(step: Int) {
     val available = ArenaCharacterPreset.entries.filter { it.isAvailable }
-    if (available.size <= 1) {
-      selectCharacterPreset(ArenaCharacterPreset.SOLDIER)
+    if (available.isEmpty()) return
+    if (available.size == 1) {
+      _uiState.update { cur ->
+        cur.copy(
+          statusBannerMessage = "Hanya karakter ${available.first().label} yang aktif saat ini.",
+        )
+      }
       return
     }
     val curIdx = available.indexOf(_uiState.value.selectedCharacter).coerceAtLeast(0)

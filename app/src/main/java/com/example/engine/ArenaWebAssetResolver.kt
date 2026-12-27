@@ -15,6 +15,7 @@ import java.io.InputStream
 object ArenaWebAssetResolver {
   const val APP_ASSETS_HOST = "appassets.androidplatform.net"
   const val THREE_BASE_URL = "https://$APP_ASSETS_HOST/assets/arena/three_poc.html"
+  const val STUDIO_PREVIEW_URL = "https://$APP_ASSETS_HOST/assets/arena/studio_preview.html"
   private const val THREE_WEBJAR_PREFIX = "META-INF/resources/webjars/three/0.167.1/"
 
   fun mimeTypeFor(path: String): String {

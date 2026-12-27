@@ -1,0 +1,386 @@
+package com.example.ui.studio
+
+import android.annotation.SuppressLint
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.domain.model.ArenaCharacterPreset
+import com.example.engine.ArenaWebAssetResolver
+import com.example.ui.components.characterAccentColor
+import com.example.ui.components.characterPortraitColorFilter
+import com.example.ui.theme.DenzGold
+import com.example.ui.theme.SpaceGroteskFontFamily
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Top Studio character showcase stage layered over bg_studio_forest.jpg.
+ *
+ * - Always renders the instant Compose Image fallback (with hop/scale bounce, glowing ring,
+ *   and character/emote badge when celebrationTrigger fires).
+ * - Simultaneously mounts a lightweight transparent Three.js WebView that loads the mapped
+ *   .glb model and plays a celebration clip (prioritizing avatar_brag_claps.glb / clap / cheer)
+ *   before returning smoothly to idle/siaga.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun StudioCharacterPreviewStage(
+  preset: ArenaCharacterPreset,
+  celebrationTrigger: Int,
+  stageHeight: Dp,
+  modifier: Modifier = Modifier,
+  onCharacterThumbnailReady: (ArenaCharacterPreset, androidx.compose.ui.graphics.ImageBitmap) -> Unit = { _, _ -> },
+) {
+  val accentColor = characterAccentColor(preset)
+  val isPreviewMode = LocalInspectionMode.current
+  val latestOnThumbnailReady by androidx.compose.runtime.rememberUpdatedState(onCharacterThumbnailReady)
+  val latestPreset by androidx.compose.runtime.rememberUpdatedState(preset)
+
+  val hopOffsetDp = remember { Animatable(0f) }
+  val bounceScale = remember { Animatable(1f) }
+  val ringProgress = remember { Animatable(0f) }
+  var showEmoteBadge by remember { mutableStateOf(false) }
+
+  var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var webPageLoaded by remember { mutableStateOf(false) }
+  var web3DReadyModel by remember { mutableStateOf<String?>(null) }
+  var web3DFailed by remember { mutableStateOf(false) }
+
+  val is3DActiveForPreset = !web3DFailed && web3DReadyModel != null
+  val imageFallbackAlpha by animateFloatAsState(
+    targetValue = if (is3DActiveForPreset) 0f else 1f,
+    animationSpec = tween(durationMillis = 280),
+    label = "hero_image_alpha",
+  )
+  val web3DAlpha by animateFloatAsState(
+    targetValue = if (is3DActiveForPreset) 1f else 0f,
+    animationSpec = tween(durationMillis = 280),
+    label = "hero_3d_alpha",
+  )
+
+  // Trigger Compose celebration animation + emote badge on every character selection tap
+  LaunchedEffect(celebrationTrigger) {
+    if (celebrationTrigger <= 0) return@LaunchedEffect
+    showEmoteBadge = true
+    launch {
+      hopOffsetDp.snapTo(0f)
+      hopOffsetDp.animateTo(-18f, tween(130, easing = FastOutSlowInEasing))
+      hopOffsetDp.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+    }
+    launch {
+      bounceScale.snapTo(1f)
+      bounceScale.animateTo(1.075f, tween(120, easing = FastOutSlowInEasing))
+      bounceScale.animateTo(0.975f, tween(110))
+      bounceScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+    }
+    launch {
+      ringProgress.snapTo(0f)
+      ringProgress.animateTo(1f, tween(780, easing = FastOutSlowInEasing))
+      ringProgress.snapTo(0f)
+    }
+    delay(2400L)
+    showEmoteBadge = false
+  }
+
+  // Forward selected character + celebration trigger to transparent Three.js studio preview
+  LaunchedEffect(webPageLoaded, preset, celebrationTrigger) {
+    if (!webPageLoaded || webViewRef == null || web3DFailed) return@LaunchedEffect
+    val celebrateNow = celebrationTrigger > 0
+    val js = buildString {
+      append("window.DenzStudioPreview && window.DenzStudioPreview.loadCharacter(")
+      append(JSONObject.quote(preset.modelFileName)).append(", ")
+      append(JSONObject.quote(preset.fallbackModelFileName)).append(", ")
+      append(JSONObject.quote(preset.celebrationClipName)).append(", ")
+      append(JSONObject.quote(preset.accentHex)).append(", ")
+      append(celebrateNow)
+      append(")")
+    }
+    webViewRef?.evaluateJavascript(js, null)
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      webViewRef?.apply {
+        stopLoading()
+        destroy()
+      }
+      webViewRef = null
+    }
+  }
+
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .height(stageHeight)
+        .testTag("hero_soldier_fixed_stage"),
+    contentAlignment = Alignment.BottomCenter,
+  ) {
+    // Celebration radial glow & expanding ring behind the character
+    Canvas(
+      modifier = Modifier.fillMaxSize().testTag("studio_celebration_ring"),
+    ) {
+      val rp = ringProgress.value
+      val center = Offset(size.width * 0.5f, size.height * 0.72f)
+      val baseR = size.minDimension * 0.24f
+
+      // Soft idle ambient halo tuned to the selected character's accent color
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors = listOf(accentColor.copy(alpha = if (rp > 0f) 0.26f else 0.12f), Color.Transparent),
+            center = center,
+            radius = baseR * 1.9f,
+          ),
+        radius = baseR * 1.9f,
+        center = center,
+      )
+
+      if (rp > 0.01f && rp < 0.99f) {
+        val expandedR = baseR * (0.9f + rp * 1.55f)
+        drawCircle(
+          color = accentColor.copy(alpha = (1f - rp) * 0.85f),
+          radius = expandedR,
+          center = center,
+          style = Stroke(width = (3.5f - rp * 2.2f).dp.toPx()),
+        )
+        drawCircle(
+          color = DenzGold.copy(alpha = (1f - rp) * 0.65f),
+          radius = expandedR * 0.78f,
+          center = center,
+          style = Stroke(width = 1.6.dp.toPx()),
+        )
+      }
+    }
+
+    // Instant Compose Image preview (always visible before 3D WebGL is ready or as fallback)
+    Image(
+      painter = painterResource(id = R.drawable.hero_soldier_full),
+      contentDescription = "Karakter Utama ${preset.label}",
+      contentScale = ContentScale.Fit,
+      colorFilter = characterPortraitColorFilter(preset),
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(stageHeight)
+          .graphicsLayer {
+            translationY = hopOffsetDp.value.dp.toPx()
+            scaleX = bounceScale.value
+            scaleY = bounceScale.value
+            alpha = imageFallbackAlpha
+          }
+          .testTag("hero_soldier_full_image"),
+    )
+
+    // Transparent Three.js GLB preview layered smoothly on top once ready
+    if (!isPreviewMode && !web3DFailed) {
+      AndroidView(
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer { alpha = web3DAlpha }
+            .testTag("studio_preview_3d_host"),
+        factory = { ctx ->
+          WebView(ctx).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.mediaPlaybackRequiresUserGesture = false
+
+            webViewClient =
+              object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                  view: WebView?,
+                  request: WebResourceRequest?,
+                ): WebResourceResponse? = ArenaWebAssetResolver.resolve(ctx, request?.url)
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                  super.onPageFinished(view, url)
+                  webPageLoaded = true
+                }
+
+                override fun onRenderProcessGone(
+                  view: WebView?,
+                  detail: android.webkit.RenderProcessGoneDetail?,
+                ): Boolean {
+                  web3DFailed = true
+                  web3DReadyModel = null
+                  return true
+                }
+              }
+
+            addJavascriptInterface(
+              object {
+                @JavascriptInterface
+                fun onPreviewEvent(eventType: String, payloadJson: String) {
+                  post {
+                    val json = runCatching { JSONObject(payloadJson) }.getOrNull()
+                    when (eventType) {
+                      "READY" -> {
+                        web3DFailed = false
+                        web3DReadyModel = json?.optString("model") ?: latestPreset.modelFileName
+                      }
+                      "THUMBNAIL" -> {
+                        val dataUrl = json?.optString("dataUrl").orEmpty()
+                        val commaIdx = dataUrl.indexOf(',')
+                        if (commaIdx > 0 && commaIdx + 1 < dataUrl.length) {
+                          runCatching {
+                            val bytes = android.util.Base64.decode(dataUrl.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+                            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bmp != null) {
+                              latestOnThumbnailReady(latestPreset, bmp.asImageBitmap())
+                            }
+                          }
+                        }
+                      }
+                      "ERROR" -> {
+                        web3DReadyModel = null
+                      }
+                    }
+                  }
+                }
+              },
+              "AndroidStudioPreviewBridge",
+            )
+            loadUrl(ArenaWebAssetResolver.STUDIO_PREVIEW_URL)
+            webViewRef = this
+          }
+        },
+        update = { wv -> webViewRef = wv },
+      )
+    }
+
+    // Subtle bottom gradient blend so scrolling controls slide cleanly beneath the hero stage
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(26.dp)
+          .align(Alignment.BottomCenter)
+          .background(
+            Brush.verticalGradient(
+              listOf(Color.Transparent, Color(0xA608120F))
+            )
+          ),
+    )
+
+    // Character name & celebration emote badge popped cleanly on tap
+    AnimatedVisibility(
+      visible = showEmoteBadge,
+      enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f),
+      exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.92f),
+      modifier =
+        Modifier.align(Alignment.TopCenter)
+          .padding(top = 6.dp)
+          .testTag("studio_celebration_badge"),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xE0091612),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.9f)),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(
+            modifier = Modifier.size(6.dp).clip(CircleShape).background(accentColor),
+          )
+          Text(
+            text = "${preset.label.uppercase()} • ${preset.celebrationLabel}",
+            fontFamily = SpaceGroteskFontFamily,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+
+    // Tiny subtle mode indicator showing active character & mapped GLB source
+    Surface(
+      shape = RoundedCornerShape(999.dp),
+      color = Color(0xB0091512),
+      border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.55f)),
+      modifier =
+        Modifier.align(Alignment.BottomEnd)
+          .padding(end = 4.dp, bottom = 6.dp)
+          .alpha(0.92f)
+          .testTag("studio_preview_model_chip"),
+    ) {
+      Text(
+        text = if (is3DActiveForPreset) "${preset.label.uppercase()} • 3D" else preset.label.uppercase(),
+        fontFamily = SpaceGroteskFontFamily,
+        fontSize = 7.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = accentColor,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+      )
+    }
+  }
+}
