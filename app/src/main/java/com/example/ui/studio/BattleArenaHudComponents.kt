@@ -511,21 +511,6 @@ fun TacticalFireButton(
             scaleY = s
           },
     )
-    if (autoFireEnabled) {
-      Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = DenzCrimson.copy(alpha = 0.9f),
-        modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
-      ) {
-        Text(
-          text = "AUTO",
-          color = Color.White,
-          fontSize = 8.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
-        )
-      }
-    }
   }
 }
 

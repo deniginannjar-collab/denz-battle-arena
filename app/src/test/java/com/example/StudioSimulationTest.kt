@@ -374,6 +374,12 @@ class ArenaLandscapeUiTest {
   fun threePocGuardsFirearmsAgainstMeleeSwordSwing() {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
+    assertTrue(pocJs.contains("const ENABLE_BACKGROUND_SPECTATOR = false;"))
+    assertTrue(pocJs.contains("WEAPON_ANIM_CONFIG"))
+    assertTrue(pocJs.contains("playWeaponFireAnimation"))
+    assertTrue(pocJs.contains("loadConfiguredWeaponAnimationClips"))
+    assertTrue(pocJs.contains("getWeaponAnimConfig"))
+    assertTrue(pocJs.contains("registerWeaponAnimationOverride"))
     assertTrue(pocJs.contains("isFirearmClipCompatible"))
     assertTrue(pocJs.contains("MELEE_CLIP_PATTERN"))
     assertTrue(pocJs.contains("spawnBulletTracer"))

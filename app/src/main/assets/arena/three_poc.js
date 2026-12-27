@@ -279,6 +279,97 @@ const ANIMATION_EVENT_MAP = {
   CELEBRATION: { clip: 'Brag_n_Claps_Clean', loop: 'LoopRepeat', model: 'avatar_brag_claps.glb' },
 };
 
+// Keep only 1 active player character in Three.js POC arena scene.
+// Asset avatar_brag_claps.glb remains in app/src/main/assets/models/ for Studio preview.
+const ENABLE_BACKGROUND_SPECTATOR = false;
+
+/**
+ * External firearm animation hook config.
+ * Drop a new .glb clip into assets/models/ (or assets/arena/anims/) and set `clipUrl` + `clipName`
+ * for PISTOL / RIFLE / SHOTGUN without rewriting renderer code.
+ * While no compatible firearm clip is loaded, melee/slash clips remain blocked and
+ * procedural recoil + forward aim + muzzle flash + Raycaster tracer run automatically.
+ */
+const WEAPON_ANIM_CONFIG = {
+  pistol: {
+    label: 'PISTOL',
+    clipName: null,
+    clipUrl: null,
+    aimClipName: null,
+    keywords: ['pistol_fire', 'pistol_shoot', 'shoot', 'fire', 'pistol', 'aim'],
+    timeScale: 1.25,
+    fadeSec: 0.12,
+    recoilPower: 0.52,
+    range: 11.0,
+    hitRange: 9.0,
+    pelletCount: 1,
+    spread: 0.018,
+  },
+  rifle: {
+    label: 'RIFLE',
+    clipName: null,
+    clipUrl: null,
+    aimClipName: null,
+    keywords: ['rifle_fire', 'rifle_shoot', 'shoot', 'fire', 'rifle', 'aim'],
+    timeScale: 1.35,
+    fadeSec: 0.10,
+    recoilPower: 0.72,
+    range: 14.0,
+    hitRange: 12.0,
+    pelletCount: 1,
+    spread: 0.012,
+  },
+  shotgun: {
+    label: 'SHOTGUN',
+    clipName: null,
+    clipUrl: null,
+    aimClipName: null,
+    keywords: ['shotgun_fire', 'shotgun_shoot', 'shoot', 'fire', 'shotgun', 'aim'],
+    timeScale: 1.10,
+    fadeSec: 0.12,
+    recoilPower: 1.0,
+    range: 8.5,
+    hitRange: 7.5,
+    pelletCount: 4,
+    spread: 0.09,
+  },
+};
+
+function getWeaponAnimConfig(weaponType) {
+  const key = normalizeWeaponType(weaponType);
+  return WEAPON_ANIM_CONFIG[key] || null;
+}
+
+function resolveWeaponFireClip(weaponType) {
+  const cfg = getWeaponAnimConfig(weaponType);
+  if (!cfg) return null;
+  if (cfg.clipName) {
+    const exact = Array.from(heroActions.keys()).find(
+      (k) => k.toLowerCase() === String(cfg.clipName).toLowerCase()
+    );
+    if (exact && isFirearmClipCompatible(exact)) return exact;
+  }
+  const kwMatch = findAnimKeyByKeywords(cfg.keywords || ['shoot', 'fire', 'gun', 'aim']);
+  return kwMatch && isFirearmClipCompatible(kwMatch) ? kwMatch : null;
+}
+
+function playWeaponFireAnimation(weaponType) {
+  const cfg = getWeaponAnimConfig(weaponType);
+  const clipName = resolveWeaponFireClip(weaponType);
+  if (clipName && cfg) {
+    playHeroAnimation(clipName, cfg.fadeSec || 0.12, true, cfg.timeScale || 1.25);
+    return clipName;
+  }
+  const fallbackBlocked = findAnimKeyByKeywords(['attack', 'slash', 'swing']);
+  if (!state.firearmGuardLoggedFor.has(weaponType)) {
+    state.firearmGuardLoggedFor.add(weaponType);
+    console.log(
+      `[DenzThreePOC][FirearmGuard] Blocking melee clip "${fallbackBlocked || 'none'}" for firearm "${weaponType}"; using forward aim pose + procedural recoil + tracer.`
+    );
+  }
+  return null;
+}
+
 let renderer = null;
 let scene = null;
 let camera = null;
@@ -722,11 +813,12 @@ function spawnBulletTracer() {
     );
   }
 
+  const cfg = getWeaponAnimConfig(state.weaponType);
   const fwdX = Math.sin(state.player.yaw);
   const fwdZ = Math.cos(state.player.yaw);
-  const range = state.weaponType === 'rifle' ? 14.0 : (state.weaponType === 'pistol' ? 11.0 : 8.5);
-  const pelletCount = state.weaponType === 'shotgun' ? 4 : 1;
-  const baseSpread = state.weaponType === 'shotgun' ? 0.09 : (state.weaponType === 'pistol' ? 0.018 : 0.012);
+  const range = cfg ? cfg.range : 11.0;
+  const pelletCount = cfg ? cfg.pelletCount : 1;
+  const baseSpread = cfg ? cfg.spread : 0.018;
   const rayTargets = monsterMesh ? [monsterMesh] : [];
 
   for (let i = 0; i < pelletCount; i++) {
@@ -770,8 +862,9 @@ function spawnBulletTracer() {
 
 function triggerMuzzleFlashAndRecoil() {
   if (!state.weaponVisible || state.weaponType === 'none') return;
+  const cfg = getWeaponAnimConfig(state.weaponType);
   state.muzzleFlashTimer = 0.095;
-  const power = state.weaponType === 'shotgun' ? 1.0 : (state.weaponType === 'rifle' ? 0.72 : 0.52);
+  const power = cfg ? cfg.recoilPower : 0.52;
   state.recoilAmount = power;
   state.recoilPosZ = -power * 0.068;
   state.recoilPitchX = -power * 0.18;
@@ -1358,7 +1451,38 @@ try {
         );
       });
     }
+    await loadConfiguredWeaponAnimationClips();
     logActiveGlbDiagnosticsOnce(state.heroModelLabel || 'hero_glb', state.heroBones, state.heroAnimations);
+  }
+
+  async function loadConfiguredWeaponAnimationClips() {
+    if (!heroMixer || !heroRoot || !state.heroHasRig) return;
+    for (const [weaponKey, cfg] of Object.entries(WEAPON_ANIM_CONFIG)) {
+      if (!cfg || !cfg.clipUrl) continue;
+      const foundClip = await fetchFirstAvailableBuffer([cfg.clipUrl], `weapon_anim_${weaponKey}`);
+      if (!foundClip) {
+        console.warn(`[DenzThreePOC][WeaponAnim] Clip eksternal belum ditemukan untuk ${weaponKey}: ${cfg.clipUrl}`);
+        continue;
+      }
+      await new Promise((resolve) => {
+        loader.parse(
+          foundClip.buffer,
+          '',
+          (animGltf) => {
+            const count = registerHeroAnimationClips(animGltf.animations, foundClip.url);
+            if (count > 0 && !cfg.clipName && animGltf.animations[0]?.name) {
+              cfg.clipName = animGltf.animations[0].name;
+            }
+            console.log(`[DenzThreePOC][WeaponAnim] Loaded ${count} clip(s) for ${weaponKey} from ${foundClip.url}`);
+            resolve();
+          },
+          (err) => {
+            console.warn(`[DenzThreePOC][WeaponAnim] Gagal parse clip ${weaponKey}:`, err);
+            resolve();
+          }
+        );
+      });
+    }
   }
 
   function parseHeroCandidate(candidate, startTs) {
@@ -1374,8 +1498,12 @@ try {
           candidate.modelLabel,
           candidate.role
         );
-        if (state.heroHasRig && state.heroAnimations.length === 0) {
-          loadExternalHeroAnimationClips();
+        if (state.heroHasRig) {
+          if (state.heroAnimations.length === 0) {
+            loadExternalHeroAnimationClips();
+          } else {
+            loadConfiguredWeaponAnimationClips();
+          }
         }
       },
       async (err) => {
@@ -1394,6 +1522,7 @@ try {
   }
 
   async function loadSpectatorCelebrationAvatar() {
+    if (!ENABLE_BACKGROUND_SPECTATOR) return;
     const celebSource = HERO_ANIM_CLIP_SOURCES[0];
     if (!celebSource) return;
     const found = await fetchFirstAvailableBuffer(celebSource.urls, 'avatar_brag_claps');
@@ -1462,7 +1591,9 @@ try {
       return;
     }
     parseHeroCandidate(found, startTs);
-    loadSpectatorCelebrationAvatar();
+    if (ENABLE_BACKGROUND_SPECTATOR) {
+      loadSpectatorCelebrationAvatar();
+    }
   })();
 
   let activePointer = null;
@@ -1542,6 +1673,18 @@ try {
     },
     getAnimationMapping() {
       return { ...ANIMATION_EVENT_MAP };
+    },
+    getWeaponAnimConfig() {
+      return JSON.parse(JSON.stringify(WEAPON_ANIM_CONFIG));
+    },
+    registerWeaponAnimationOverride(weaponType, overrides) {
+      const key = normalizeWeaponType(weaponType);
+      if (!WEAPON_ANIM_CONFIG[key] || !overrides || typeof overrides !== 'object') return null;
+      Object.assign(WEAPON_ANIM_CONFIG[key], overrides);
+      if (overrides.clipUrl) {
+        loadConfiguredWeaponAnimationClips();
+      }
+      return { ...WEAPON_ANIM_CONFIG[key] };
     },
     dumpGlbStructure() {
       const diag = buildGlbDiagnostics();
@@ -1635,18 +1778,7 @@ try {
         state.aimHoldTimer = 1.25;
         state.player.attackTimer = 0;
 
-        const firearmClip = findAnimKeyByKeywords(['shoot', 'fire', 'gun', 'pistol', 'rifle', 'shotgun', 'aim']);
-        if (firearmClip && isFirearmClipCompatible(firearmClip)) {
-          playHeroAnimation(firearmClip, 0.12, true, 1.25);
-        } else {
-          const fallbackBlocked = findAnimKeyByKeywords(['attack', 'slash', 'swing']);
-          if (!state.firearmGuardLoggedFor.has(state.weaponType)) {
-            state.firearmGuardLoggedFor.add(state.weaponType);
-            console.log(
-              `[DenzThreePOC][FirearmGuard] Blocking melee clip "${fallbackBlocked || 'none'}" for firearm "${state.weaponType}"; using forward aim pose + procedural recoil + tracer.`
-            );
-          }
-        }
+        playWeaponFireAnimation(state.weaponType);
         triggerMuzzleFlashAndRecoil();
       } else {
         // Unarmed melee boxing punch
@@ -1654,9 +1786,8 @@ try {
         const unarmedAtkKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'punch', 'attack']);
         if (unarmedAtkKey) playHeroAnimation(unarmedAtkKey, 0.18, false, 1.0);
       }
-      const range = !isArmed
-        ? 5.5
-        : (state.weaponType === 'rifle' ? 12.0 : (state.weaponType === 'pistol' ? 9.0 : 7.5));
+      const cfg = getWeaponAnimConfig(state.weaponType);
+      const range = !isArmed ? 5.5 : (cfg ? cfg.hitRange : 9.0);
       const d = Math.hypot(state.player.x - state.monster.x, state.player.z - state.monster.z);
       if (d < range) {
         state.monster.hitFlash = 0.25;
