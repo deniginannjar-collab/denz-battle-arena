@@ -6,6 +6,8 @@ const loadingOverlay = document.getElementById('loadingOverlay');
 const loadingText = document.getElementById('loadingText');
 const errorBanner = document.getElementById('errorBanner');
 const statusPill = document.getElementById('statusPill');
+const weaponDrawer = document.getElementById('weaponDrawer');
+const weaponDrawerToggle = document.getElementById('weaponDrawerToggle');
 const weaponSlotsBar = document.getElementById('weaponSlotsBar');
 
 const ASSETS_BASE_URL = 'https://appassets.androidplatform.net/assets/';
@@ -923,10 +925,32 @@ function showProceduralWeaponFallback(normalizedType) {
   state.activeWeaponSource = state.weaponVisible ? 'PROCEDURAL_FALLBACK' : 'NONE';
 }
 
+function updateWeaponDrawerToggleLabel() {
+  if (!weaponDrawerToggle || !weaponDrawer) return;
+  const isOpen = weaponDrawer.classList.contains('open');
+  const activeEntry = state.weaponsCatalog.find((w) => w.id === state.activeWeaponId);
+  const activeLabel = state.weaponVisible
+    ? (activeEntry?.name || state.weaponType.toUpperCase())
+    : 'KOSONG';
+  weaponDrawerToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  weaponDrawerToggle.textContent = `${activeLabel} ${isOpen ? '▼' : '▲'}`;
+}
+
+if (weaponDrawerToggle && weaponDrawer) {
+  weaponDrawerToggle.addEventListener('click', () => {
+    weaponDrawer.classList.toggle('open');
+    updateWeaponDrawerToggleLabel();
+  });
+}
+
 function renderWeaponSlotsBar() {
   if (!weaponSlotsBar) return;
   weaponSlotsBar.innerHTML = '';
-  if (!state.weaponsCatalog.length) return;
+  if (!state.weaponsCatalog.length) {
+    if (weaponDrawer) weaponDrawer.style.display = 'none';
+    return;
+  }
+  if (weaponDrawer) weaponDrawer.style.display = 'flex';
 
   for (const entry of state.weaponsCatalog) {
     const btn = document.createElement('button');
@@ -977,6 +1001,7 @@ function renderWeaponSlotsBar() {
 
     weaponSlotsBar.appendChild(btn);
   }
+  updateWeaponDrawerToggleLabel();
 }
 
 async function fetchWeaponGlbBuffer(entry, url) {

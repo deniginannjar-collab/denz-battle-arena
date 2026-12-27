@@ -9,4 +9,7 @@
     <string name="player_portal_subtitle">Join Now &amp; Play Together</string>
     <string name="simulation_badge">SIMULATION</string>
     <string name="tiktok_not_connected">NOT CONNECTED</string>
+    <string name="skip_intro">Skip</string>
+    <string name="intro_video_description">Video intro Denz Arena</string>
+    <string name="intro_loading_label">DENZ ARENA</string>
 </resources>

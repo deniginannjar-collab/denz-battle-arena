@@ -45,7 +45,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.example.ui.components.IntroVideoOverlay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -114,11 +116,18 @@ private tailrec fun Context.findActivity(): Activity? =
     else -> null
   }
 
+private fun isRunningUnderRobolectric(): Boolean =
+  Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
 @Composable
-fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
+fun DenzLiveStudioApp(
+  viewModel: StudioViewModel = viewModel(),
+  showIntroOnLaunch: Boolean = !isRunningUnderRobolectric(),
+) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var showToolsDialog by remember { mutableStateOf(false) }
+  var showIntroOverlay by rememberSaveable(showIntroOnLaunch) { mutableStateOf(showIntroOnLaunch) }
 
   LaunchedEffect(context) {
     viewModel.attachPreferences(context)
@@ -274,6 +283,13 @@ fun DenzLiveStudioApp(viewModel: StudioViewModel = viewModel()) {
             }
           }
         }
+      }
+
+      if (showIntroOverlay) {
+        IntroVideoOverlay(
+          onFinished = { showIntroOverlay = false },
+          modifier = Modifier.fillMaxSize(),
+        )
       }
     }
   }

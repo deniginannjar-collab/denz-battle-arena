@@ -65,23 +65,65 @@
       display: none;
       text-align: center;
     }
-    #weaponSlotsBar {
+    #weaponDrawer {
       position: absolute;
-      top: 50px;
+      bottom: 64px;
       left: 50%;
       transform: translateX(-50%);
       display: flex;
+      flex-direction: column;
       align-items: center;
       gap: 6px;
-      padding: 4px 6px;
-      border-radius: 12px;
-      background: rgba(6, 12, 30, 0.68);
-      border: 1px solid rgba(214, 169, 98, 0.36);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
       z-index: 18;
       max-width: 92vw;
+      pointer-events: none;
+    }
+    #weaponDrawerToggle {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(214, 169, 98, 0.45);
+      background: rgba(6, 12, 30, 0.72);
+      color: #f0d79a;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    #weaponSlotsBar {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 12px;
+      background: rgba(6, 12, 30, 0.84);
+      border: 1px solid rgba(214, 169, 98, 0.42);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      max-width: 92vw;
       overflow-x: auto;
+      transform: translateY(14px);
+      opacity: 0;
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      border-width: 0;
+      overflow-y: hidden;
+      pointer-events: none;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, max-height 0.24s ease, padding 0.2s ease;
+    }
+    #weaponDrawer.open #weaponSlotsBar {
+      transform: translateY(0);
+      opacity: 1;
+      max-height: 76px;
+      padding: 6px 8px;
+      border-width: 1px;
       pointer-events: auto;
     }
     #weaponSlotsBar:empty {
@@ -176,7 +218,10 @@
     <div id="loadingSubtext">Memuat WebGLRenderer, Shadow Map, Hero GLB, AnimationMixer &amp; RightHand Socket</div>
   </div>
 
-  <div id="weaponSlotsBar" role="tablist" aria-label="Slot Senjata"></div>
+  <div id="weaponDrawer" class="weapon-drawer">
+    <div id="weaponSlotsBar" role="tablist" aria-label="Slot Senjata"></div>
+    <button id="weaponDrawerToggle" type="button" aria-expanded="false">ARSENAL ▲</button>
+  </div>
   <div id="errorBanner"></div>
   <div id="statusPill">THREE.JS POC • LOADING</div>
 

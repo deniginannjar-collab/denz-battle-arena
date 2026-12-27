@@ -267,8 +267,10 @@ class StudioSimulationTest {
     val catalogJson = catalogResp?.data?.bufferedReader()?.use { it.readText() } ?: ""
     assertTrue(catalogJson.contains("\"pistol_01\""))
     assertTrue(catalogJson.contains("\"rifle_01\""))
+    assertTrue(catalogJson.contains("models/weapons/rifle/rifle_hk416.glb"))
+    assertTrue(!catalogJson.contains("weapon_rifle.glb"))
     assertTrue(catalogJson.contains("\"enabled\": true"))
-    assertTrue(catalogJson.contains("\"enabled\": false"))
+    assertEquals(2, Regex("\"enabled\"\\s*:\\s*true").findAll(catalogJson).count())
 
     // weapon_pistol.glb resolves with 200 model/gltf-binary and valid glTF 2.0 header
     val pistolResp = com.example.engine.ArenaWebAssetResolver.resolve(
@@ -284,21 +286,31 @@ class StudioSimulationTest {
     assertEquals('T'.code.toByte(), pistolBytes[2])
     assertEquals('F'.code.toByte(), pistolBytes[3])
 
-    // Missing weapon_rifle.glb cleanly returns HTTP 404 (so JS logs explicit 404 error)
-    val missingRifleResp = com.example.engine.ArenaWebAssetResolver.resolve(
+    // rifle_hk416.glb resolves with 200 model/gltf-binary and valid glTF 2.0 header
+    val rifleResp = com.example.engine.ArenaWebAssetResolver.resolve(
       context,
-      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/weapons/rifle/weapon_rifle.glb"),
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/weapons/rifle/rifle_hk416.glb"),
     )
-    assertEquals(404, missingRifleResp?.statusCode)
+    assertEquals(200, rifleResp?.statusCode)
+    assertEquals("model/gltf-binary", rifleResp?.mimeType)
+    val rifleBytes = rifleResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue(rifleBytes.size > 500_000)
+    assertEquals('g'.code.toByte(), rifleBytes[0])
+    assertEquals('l'.code.toByte(), rifleBytes[1])
+    assertEquals('T'.code.toByte(), rifleBytes[2])
+    assertEquals('F'.code.toByte(), rifleBytes[3])
 
-    // HTML + JS contain slots UI, localStorage persistence, GPU cleanup, optional nodes, and error logging
+    // HTML + JS contain slide-up drawer, slots UI, localStorage persistence, GPU cleanup, optional nodes, and error logging
     val pocHtml = context.assets.open("arena/three_poc.html").bufferedReader().use { it.readText() }
+    assertTrue(pocHtml.contains("weaponDrawer"))
+    assertTrue(pocHtml.contains("weaponDrawerToggle"))
     assertTrue(pocHtml.contains("weaponSlotsBar"))
     assertTrue(pocHtml.contains(".weapon-slot.locked"))
     assertTrue(pocHtml.contains(".weapon-slot.active"))
 
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
     assertTrue(pocJs.contains("models/weapons/weapons.json"))
+    assertTrue(pocJs.contains("denz_selected_weapon_id"))
     assertTrue(pocJs.contains("WEAPON_STORAGE_KEY"))
     assertTrue(pocJs.contains("localStorage"))
     assertTrue(pocJs.contains("disposeObject3D"))
@@ -310,6 +322,67 @@ class StudioSimulationTest {
     assertTrue(pocJs.contains("showWeaponError"))
     assertTrue(pocJs.contains("equipWeaponById"))
     assertTrue(pocJs.contains("getWeaponsCatalog"))
+
+    // Empty shotgun/.gitkeep folder placeholder preserved in source assets (AAPT strips dotfiles from packaged assets)
+    val shotgunGitkeep = listOf(
+      java.io.File("src/main/assets/models/weapons/shotgun/.gitkeep"),
+      java.io.File("app/src/main/assets/models/weapons/shotgun/.gitkeep"),
+    ).firstOrNull { it.isFile }
+    assertTrue("shotgun/.gitkeep must exist", shotgunGitkeep != null)
+  }
+
+  @Test
+  fun introVideoAssetAndOverlaySkipPlusMissingFileFallbackWorkSafely() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    val introResp = com.example.engine.ArenaWebAssetResolver.resolve(
+      context,
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/intro/denz_arena_intro.mp4"),
+    )
+    assertEquals(200, introResp?.statusCode)
+    assertEquals("video/mp4", introResp?.mimeType)
+    val introBytes = introResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue("Intro MP4 must be non-empty", introBytes.size > 100_000)
+    val ftypSig = String(introBytes.copyOfRange(4, 8), Charsets.US_ASCII)
+    assertEquals("ftyp", ftypSig)
+
+    // Missing intro video file must trigger safe fallback without crashing
+    var missingFallbackFinished = false
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        com.example.ui.components.IntroVideoOverlay(
+          assetPath = "intro/does_not_exist.mp4",
+          onFinished = { missingFallbackFinished = true },
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    assertTrue("Missing video must auto-finish safely without crash", missingFallbackFinished)
+  }
+
+  @Test
+  fun introVideoSkipTransitionsToMainMenuAndLauncherUsesDenzArenaWithXxxhdpiIcon() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    // Launcher label must stay "Denz Arena" and adaptive icons must point to mipmap-xxxhdpi foreground
+    assertEquals("Denz Arena", context.getString(R.string.app_name))
+    val foregroundResId = context.resources.getIdentifier("ic_launcher_foreground", "mipmap", context.packageName)
+    assertTrue("mipmap/ic_launcher_foreground must resolve", foregroundResId != 0)
+
+    val vm = StudioViewModel()
+    composeRule.setContent {
+      DenzLiveStudioTheme {
+        DenzLiveStudioApp(viewModel = vm, showIntroOnLaunch = true)
+      }
+    }
+
+    composeRule.onNodeWithTag("intro_video_overlay").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_skip_intro").assertIsDisplayed()
+    composeRule.onNodeWithTag("btn_skip_intro").performClick()
+
+    composeRule.mainClock.advanceTimeBy(700L)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("DENZ LIVE STUDIO").assertIsDisplayed()
   }
 }
 

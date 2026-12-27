@@ -1,5 +1,5 @@
 {
-  "name": "DENZ REALM",
+  "name": "Denz Arena",
   "description": "Interactive 3D multiplayer live streaming studio and battle arena for Android.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -31,6 +31,7 @@ object ArenaWebAssetResolver {
       clean.endsWith(".png") -> "image/png"
       clean.endsWith(".jpg") || clean.endsWith(".jpeg") -> "image/jpeg"
       clean.endsWith(".svg") -> "image/svg+xml"
+      clean.endsWith(".mp4") -> "video/mp4"
       else -> "application/octet-stream"
     }
   }
