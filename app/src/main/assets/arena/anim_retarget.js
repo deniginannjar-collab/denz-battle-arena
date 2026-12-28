@@ -163,9 +163,27 @@ function clipAlreadyMatchesTarget(clip, targetBoneNamesSet) {
   return total > 0 && matched >= Math.max(3, Math.floor(total * 0.4));
 }
 
-function enforceQuaternionContinuity(values) {
-  if (!values || values.length < 8) return values;
+const UE5_ROOT_DRIFT_NODE_RE = /^(root|armature|root_motion|pelvis|hips|mixamorig:?hips)$/i;
+
+export function enforceQuaternionContinuity(values) {
+  let flipsFixed = 0;
+  if (!values || values.length < 8) return flipsFixed;
+  // Normalize first keyframe if valid
+  const len0 = Math.hypot(values[0], values[1], values[2], values[3]);
+  if (len0 > 1e-6 && Math.abs(len0 - 1) > 1e-3) {
+    values[0] /= len0;
+    values[1] /= len0;
+    values[2] /= len0;
+    values[3] /= len0;
+  }
   for (let i = 4; i < values.length; i += 4) {
+    const len = Math.hypot(values[i], values[i + 1], values[i + 2], values[i + 3]);
+    if (len > 1e-6 && Math.abs(len - 1) > 1e-3) {
+      values[i] /= len;
+      values[i + 1] /= len;
+      values[i + 2] /= len;
+      values[i + 3] /= len;
+    }
     const dot =
       values[i - 4] * values[i] +
       values[i - 3] * values[i + 1] +
@@ -176,26 +194,72 @@ function enforceQuaternionContinuity(values) {
       values[i + 1] = -values[i + 1];
       values[i + 2] = -values[i + 2];
       values[i + 3] = -values[i + 3];
+      flipsFixed++;
     }
   }
-  return values;
+  return flipsFixed;
+}
+
+export function stripRootTranslationDriftXZ(clip, { lockToZero = false } = {}) {
+  let tracksStripped = 0;
+  if (!clip || !Array.isArray(clip.tracks)) return tracksStripped;
+  for (const track of clip.tracks) {
+    if (!track || !/\.position$/i.test(track.name) || !track.values || track.values.length < 3) {
+      continue;
+    }
+    const dotIdx = track.name.lastIndexOf('.');
+    const nodeName = (dotIdx >= 0 ? track.name.slice(0, dotIdx) : track.name).trim();
+    if (!UE5_ROOT_DRIFT_NODE_RE.test(nodeName)) continue;
+    const isRootNode = /^(root|armature|root_motion)$/i.test(nodeName);
+    const baseX = lockToZero && isRootNode ? 0 : track.values[0];
+    const baseZ = lockToZero && isRootNode ? 0 : track.values[2];
+    for (let i = 0; i < track.values.length; i += 3) {
+      track.values[i] = baseX;
+      track.values[i + 2] = baseZ;
+    }
+    tracksStripped++;
+  }
+  return tracksStripped;
+}
+
+function sanitizeClipTracks(clip, stripRootXZ = true) {
+  let signFlipsFixed = 0;
+  if (!clip || !Array.isArray(clip.tracks)) {
+    return { signFlipsFixed: 0, rootTracksStripped: 0 };
+  }
+  for (const track of clip.tracks) {
+    if (track && /\.quaternion$/i.test(track.name) && track.values) {
+      signFlipsFixed += enforceQuaternionContinuity(track.values);
+    }
+  }
+  const rootTracksStripped = stripRootXZ ? stripRootTranslationDriftXZ(clip, { lockToZero: true }) : 0;
+  return { signFlipsFixed, rootTracksStripped };
 }
 
 export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName, options = {}) {
   if (!sourceGltf || !sourceGltf.scene || !targetBindRig) return null;
-  const rawClip = selectPrimaryActionClip(sourceGltf.animations);
-  if (!rawClip) return null;
+  const selectedRawClip = selectPrimaryActionClip(sourceGltf.animations);
+  if (!selectedRawClip) return null;
+  const shouldStripRootXZ = options.stripRootXZ !== false;
 
-  if (clipAlreadyMatchesTarget(rawClip, targetBindRig.boneNamesSet)) {
-    const direct = rawClip.clone();
+  if (clipAlreadyMatchesTarget(selectedRawClip, targetBindRig.boneNamesSet)) {
+    const direct = selectedRawClip.clone();
     if (canonicalName) direct.name = canonicalName;
-    for (const track of direct.tracks || []) {
-      if (track && /\.quaternion$/i.test(track.name) && track.values) {
-        enforceQuaternionContinuity(track.values);
-      }
-    }
+    const stats = sanitizeClipTracks(direct, shouldStripRootXZ);
+    direct.userData = {
+      ...(direct.userData || {}),
+      sourceClipName: selectedRawClip.name,
+      rootDriftStripped: shouldStripRootXZ,
+      rootTracksStripped: stats.rootTracksStripped,
+      signFlipsFixed: stats.signFlipsFixed,
+    };
     return direct;
   }
+
+  // Clone and sanitize source clip before mixer sampling so UE5 sign flips (e.g., rifle_run, grenade_throw)
+  // and root.T XZ locomotion drift never corrupt sampled bone poses.
+  const rawClip = selectedRawClip.clone();
+  const sourceStats = sanitizeClipTracks(rawClip, shouldStripRootXZ);
 
   const sourceRoot = sourceGltf.scene;
   sourceRoot.traverse((obj) => {
@@ -344,9 +408,11 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
       )
     );
   }
+  let outputFlipsFixed = 0;
   for (const pair of mappedPairs) {
     const tName = pair.targetBone.name;
-    const qArr = enforceQuaternionContinuity(quatValuesMap.get(tName));
+    const qArr = quatValuesMap.get(tName);
+    outputFlipsFixed += enforceQuaternionContinuity(qArr);
     tracks.push(
       new THREE.QuaternionKeyframeTrack(
         `${tName}.quaternion`,
@@ -358,9 +424,13 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
 
   const outClip = new THREE.AnimationClip(canonicalName || rawClip.name, duration, tracks);
   outClip.userData = {
-    sourceClipName: rawClip.name,
+    sourceClipName: selectedRawClip.name,
     retargetedFrom: 'UE5_COSINDRA_TO_TARGET',
     topDownRetargeted: true,
+    rootDriftStripped: shouldStripRootXZ,
+    sourceRootTracksStripped: sourceStats.rootTracksStripped,
+    sourceSignFlipsFixed: sourceStats.signFlipsFixed,
+    outputSignFlipsFixed: outputFlipsFixed,
     mappedBoneCount: mappedPairs.length,
   };
   return outClip;

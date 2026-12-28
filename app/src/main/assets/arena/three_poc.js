@@ -371,6 +371,13 @@ const ANIMATION_EVENT_MAP = {
   CRAWL_FORWARD: { clip: 'crawl_forward', fallbackClip: 'Walking', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.14, model: 'crawl_forward.glb' },
   MELEE_DAGGER_COMBO: { clip: 'melee_dagger_combo', fallbackClip: 'Attack', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_dagger_combo.glb' },
   MELEE_SWORD_SLASH: { clip: 'melee_sword_slash', fallbackClip: 'Attack', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_sword_slash.glb' },
+  // Canonical Phase 2 state aliases
+  CROUCH: { clip: 'rifle_kneel_aim', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.15, model: 'rifle_kneel_aim.glb' },
+  PRONE: { clip: 'prone_idle', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.16, model: 'prone_idle.glb' },
+  FIRE_PISTOL: { clip: 'pistol_fire', loop: 'LoopOnce', timeScale: 1.25, fade: 0.08, model: 'pistol_fire.glb' },
+  FIRE_RIFLE: { clip: 'rifle_fire', loop: 'LoopOnce', timeScale: 1.35, fade: 0.08, model: 'rifle_fire.glb' },
+  FIRE_SHOTGUN: { clip: 'rifle_fire', loop: 'LoopOnce', timeScale: 1.10, fade: 0.10, model: null },
+  MELEE: { clip: 'melee_sword_slash', fallbackClip: 'melee_dagger_combo', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_sword_slash.glb' },
   MONSTER_WALK: { clip: 'MONSTER_WALK', loop: 'LoopRepeat', model: MONSTER_MODEL_FILES.walk },
   MONSTER_ROAR: { clip: 'MONSTER_ROAR', loop: 'LoopOnce', model: MONSTER_MODEL_FILES.roar },
   MONSTER_CLAW_SWIPE: { clip: 'MONSTER_CLAW_SWIPE', loop: 'LoopOnce', model: MONSTER_MODEL_FILES.clawSwipe },
@@ -762,11 +769,12 @@ function createMeleeMesh(mats) {
   blade.position.set(0, 0.29, 0.0);
   g.add(blade);
 
-  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.40, 0.010), mats.sightGlow);
-  edge.position.set(0.015, 0.285, 0.0);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.40, 0.012), mats.sightGlow);
+  edge.position.set(0.0, 0.295, 0.010);
   g.add(edge);
 
-  g.rotation.x = Math.PI * 0.42;
+  // Consistent forward-ready blade orientation (+Z tilt, +Y edge up) matching studio_preview.js
+  g.rotation.set(Math.PI * 0.38, 0, 0);
   finalizeWeaponShadows(g);
   return g;
 }
@@ -954,11 +962,13 @@ function extractOptionalWeaponNodes(modelScene, nodeSpec, modelScale) {
   return extracted;
 }
 
-function normalizeWeaponGlbTransform(modelScene, weaponType) {
+function normalizeWeaponGlbTransform(modelScene, weaponType, modelPath = '') {
   const wrapper = new THREE.Group();
   wrapper.name = `WeaponGLB_${weaponType}`;
+  wrapper.rotation.set(0, 0, 0);
   const orientGroup = new THREE.Group();
   orientGroup.name = 'WeaponGLBOrient';
+  orientGroup.rotation.set(0, 0, 0);
   orientGroup.add(modelScene);
 
   modelScene.updateMatrixWorld(true);
@@ -966,11 +976,18 @@ function normalizeWeaponGlbTransform(modelScene, weaponType) {
   const rawSize = new THREE.Vector3();
   rawBox.getSize(rawSize);
 
-  // Align barrel axis along +Z (some OBJ/GLB rifles export along X)
-  if (rawSize.x > rawSize.z * 1.15 && rawSize.x > rawSize.y) {
+  const pathLower = String(modelPath || '').toLowerCase();
+  // Explicit Phase 1/2 barrel alignment (+Z forward, +Y top):
+  // - rifle_hk416.glb exports with +X = barrel tip, -X = stock -> rotation.y = -PI/2
+  // - weapon_pistol.glb exports with +Z = muzzle, -Z = grip, +Y = slide top -> rotation.y = 0
+  if (pathLower.includes('rifle_hk416')) {
     orientGroup.rotation.y = -Math.PI / 2;
-    orientGroup.updateMatrixWorld(true);
+  } else if (pathLower.includes('weapon_pistol')) {
+    orientGroup.rotation.y = 0;
+  } else if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
+    orientGroup.rotation.y = -Math.PI / 2;
   }
+  orientGroup.updateMatrixWorld(true);
 
   const orientedBox = new THREE.Box3().setFromObject(orientGroup);
   const orientedSize = new THREE.Vector3();
@@ -1182,7 +1199,7 @@ async function loadWeaponGlbIntoSocket(entry) {
             }
           });
 
-          const { wrapper, muzzleTipZ, muzzleTipY, scaleFactor } = normalizeWeaponGlbTransform(modelScene, normalizedType);
+          const { wrapper, muzzleTipZ, muzzleTipY, scaleFactor } = normalizeWeaponGlbTransform(modelScene, normalizedType, entry.modelPath);
           attachMuzzleFlash(wrapper, muzzleTipZ, muzzleTipY, normalizedType === 'shotgun' ? 1.45 : (normalizedType === 'rifle' ? 1.25 : 0.85));
           activeGlbWeaponFlash = weaponMuzzleFlashes[weaponMuzzleFlashes.length - 1] || null;
           finalizeWeaponShadows(wrapper);
@@ -1362,6 +1379,19 @@ function setWeapon(typeOrId, options = {}) {
     showProceduralWeaponFallback(normalized);
   }
 
+  if (changed) {
+    // Clear stale recoil / flash / pivot transform so weapon swaps never double-recoil or double-flip
+    state.recoilAmount = 0;
+    state.recoilPosZ = 0;
+    state.recoilPitchX = 0;
+    state.muzzleFlashTimer = 0;
+    for (const flash of weaponMuzzleFlashes) flash.visible = false;
+    if (weaponPivot) {
+      weaponPivot.position.set(0, 0, 0);
+      weaponPivot.quaternion.identity();
+    }
+  }
+
   applyWeaponSocketTransform();
   renderWeaponSlotsBar();
 
@@ -1485,8 +1515,12 @@ function logActiveGlbDiagnosticsOnce(modelLabel, bones, animations) {
 const bulletRaycaster = new THREE.Raycaster();
 
 function spawnBulletTracer() {
-  if (!scene || !state.weaponVisible || state.weaponType === 'none') return;
-  const activeFlash = weaponMuzzleFlashes.find((f) => f.parent && f.parent.visible);
+  if (!scene || !state.weaponVisible || state.weaponType === 'none' || state.weaponType === 'melee') return;
+  const proceduralActiveMesh = weaponMeshes.get(state.weaponType) || null;
+  const activeFlash = (activeGlbWeaponFlash && activeGlbWeaponGroup && activeGlbWeaponGroup.visible)
+    ? activeGlbWeaponFlash
+    : weaponMuzzleFlashes.find((f) => proceduralActiveMesh && f.parent === proceduralActiveMesh && proceduralActiveMesh.visible) ||
+      weaponMuzzleFlashes.find((f) => f.parent && f.parent.visible);
   const startPos = new THREE.Vector3();
   if (activeFlash) {
     activeFlash.updateWorldMatrix(true, false);
@@ -1550,7 +1584,7 @@ function spawnBulletTracer() {
 }
 
 function triggerMuzzleFlashAndRecoil() {
-  if (!state.weaponVisible || state.weaponType === 'none') return;
+  if (!state.weaponVisible || state.weaponType === 'none' || state.weaponType === 'melee') return;
   const cfg = getWeaponAnimConfig(state.weaponType);
   state.muzzleFlashTimer = 0.095;
   const power = cfg ? cfg.recoilPower : 0.52;
@@ -1695,6 +1729,10 @@ function setPlayerPosture(nextPosture) {
   }
   if (state.player.posture !== resolved) {
     state.player.posture = resolved;
+    const groundY = mysticForestEnv ? mysticForestEnv.getGroundY(state.player.x, state.player.z) : 0;
+    if (Math.abs(state.player.vy) <= 0.01 && state.player.y <= groundY + 0.15) {
+      state.player.y = groundY;
+    }
     resetHeroPoseState({ resetBones: true });
     notifyHost('POSTURE_CHANGED', { posture: resolved, stance: resolved });
   }
@@ -1784,6 +1822,13 @@ function triggerDeadSequence() {
   state.player.emoteTimer = 0;
   state.player.defendTimer = 0;
   state.player.ariseTimer = 0;
+  state.recoilAmount = 0;
+  state.recoilPosZ = 0;
+  state.recoilPitchX = 0;
+  state.muzzleFlashTimer = 0;
+  state.aimHoldTimer = 0;
+  state.aimBlendWeight = 0;
+  for (const flash of weaponMuzzleFlashes) flash.visible = false;
   const deadKey = findAnimKeyByKeywords(['death_kneel_right', 'kneeling_death', 'dead', 'death', 'die', 'ko']);
   if (deadKey) {
     playHeroAnimation(deadKey, 0.15, true, 1.0);
@@ -1919,13 +1964,22 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
   }
 
   const smoothFade = Math.max(0.08, Math.min(0.25, Number(fadeSec) || 0.2));
-  const prevClipName = String(state.activeAnimName || '').toLowerCase();
+  const resolvePoseStanceGroup = (name) => {
+    const lower = String(name || '').toLowerCase();
+    if (/prone|crawl/.test(lower)) return 'PRONE';
+    if (/kneel_aim|aim_walk|crouch/.test(lower)) return 'CROUCH';
+    if (/death|dead|ko/.test(lower)) return 'DEATH';
+    if (/hit_react|gut_punch/.test(lower)) return 'HIT';
+    return 'OTHER';
+  };
+  const prevGroup = resolvePoseStanceGroup(state.activeAnimName);
+  const nextGroup = resolvePoseStanceGroup(clipKey);
   const enteringNewClip = activeHeroAction && activeHeroAction !== nextAction;
-  const exitingFloorOrReactPose =
-    /prone|crawl|death|dead|kneel|hit_react/.test(prevClipName) &&
-    !/prone|crawl|death|dead|kneel|hit_react/.test(String(clipKey).toLowerCase());
+  const switchingOutOfSpecialStance =
+    (prevGroup !== 'OTHER' && prevGroup !== nextGroup) ||
+    (nextGroup !== 'OTHER' && prevGroup !== nextGroup);
   if (enteringNewClip) {
-    resetHeroPoseState({ resetBones: exitingFloorOrReactPose });
+    resetHeroPoseState({ resetBones: switchingOutOfSpecialStance });
   }
   nextAction.reset();
   nextAction.enabled = true;
@@ -2467,7 +2521,7 @@ try {
           (animGltf) => {
             try {
               const retargeted = heroBindRig
-                ? retargetClipToTargetRig(animGltf, heroBindRig, spec.key)
+                ? retargetClipToTargetRig(animGltf, heroBindRig, spec.key, { stripRootXZ: true })
                 : selectPrimaryActionClip(animGltf.animations);
               if (!retargeted) {
                 throw new Error('Clip animasi tidak tersedia atau gagal retarget');
@@ -3039,7 +3093,8 @@ try {
       if (state.player.posture !== 'STAND') {
         setPlayerPosture('STAND');
       }
-      if (state.player.y <= 0.05) {
+      const groundY = mysticForestEnv ? mysticForestEnv.getGroundY(state.player.x, state.player.z) : 0;
+      if ((state.player.y - groundY) <= 0.08) {
         state.player.vy = 7.4;
         const jumpKey = findAnimKeyByKeywords(['jump', 'leap', 'hop', 'rifle_run', 'running']);
         if (jumpKey) playHeroAnimation(jumpKey, 0.15, true, 1.15);
@@ -3401,7 +3456,7 @@ try {
         targetRotX += 0.12;
         weaponSwingX = -0.75;
         weaponSwingY = 0.95;
-      } else if (p.y > 0.05 || p.vy > 0) {
+      } else if ((p.y - groundFloorY) > 0.06 || p.vy > 0) {
         targetRotX = p.vy >= 0 ? -0.15 : 0.12;
         targetScaleY = p.vy >= 0 ? 1.04 : 0.97;
         targetScaleXZ = p.vy >= 0 ? 0.97 : 1.02;
@@ -3580,10 +3635,14 @@ try {
         _wpRecoilQ.setFromEuler(_wpRecoilEuler);
         weaponPivot.quaternion.copy(_wpSockInvQ).multiply(_wpPlayerQ).multiply(_wpRecoilQ);
         weaponPivot.position.set(0, 0, state.recoilPosZ).applyQuaternion(weaponPivot.quaternion);
-      } else {
+      } else if (isFirearmReady) {
         weaponPivot.quaternion.identity();
         weaponPivot.position.set(0, 0, state.recoilPosZ * 0.72);
-        weaponPivot.rotation.x = state.recoilPitchX * 0.85;
+        weaponPivot.rotation.set(state.recoilPitchX * 0.85, 0, 0);
+      } else {
+        // Melee / unarmed: lock cleanly with zero stale recoil or double-flip
+        weaponPivot.quaternion.identity();
+        weaponPivot.position.set(0, 0, 0);
       }
     }
     if (activeWeaponNodes) {

@@ -366,12 +366,18 @@ function buildProceduralWeaponMesh(weaponType) {
     stock.position.set(0, -0.025, -0.24);
     group.add(body, barrel, pump, stock);
   } else if (weaponType === 'melee') {
+    const bladeGroup = new THREE.Group();
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.16, 10), grip);
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.03), accent);
     guard.position.set(0, 0.08, 0);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.42, 0.012), new THREE.MeshStandardMaterial({ color: 0xcbe3ee, metalness: 0.85, roughness: 0.2 }));
     blade.position.set(0, 0.3, 0);
-    group.add(handle, guard, blade);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.40, 0.014), new THREE.MeshStandardMaterial({ color: 0x22e8ff, emissive: 0x00b4d8, emissiveIntensity: 0.7 }));
+    edge.position.set(0, 0.295, 0.010);
+    bladeGroup.add(handle, guard, blade, edge);
+    // Consistent forward-ready blade orientation (+Z tilt, +Y edge up) matching arena renderer
+    bladeGroup.rotation.set(Math.PI * 0.38, 0, 0);
+    group.add(bladeGroup);
   } else {
     const slide = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.052, 0.22), metal);
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.12, 0.048), grip);
@@ -391,9 +397,10 @@ function buildProceduralWeaponMesh(weaponType) {
   return group;
 }
 
-function normalizeAndPlaceWeapon(wrapper, modelScene, weaponType) {
+function normalizeAndPlaceWeapon(wrapper, modelScene, weaponType, modelPath = '') {
   const orientGroup = new THREE.Group();
   orientGroup.name = 'StudioWeaponOrient';
+  orientGroup.rotation.set(0, 0, 0);
   orientGroup.add(modelScene);
 
   modelScene.updateMatrixWorld(true);
@@ -401,13 +408,18 @@ function normalizeAndPlaceWeapon(wrapper, modelScene, weaponType) {
   const rawSize = new THREE.Vector3();
   rawBox.getSize(rawSize);
 
-  // Align barrel forward along +Z:
-  // - rifle_hk416.glb exports with +X = barrel tip, -X = stock -> rotate Y by -PI/2 so +X -> +Z
-  // - weapon_pistol.glb exports with +Z = muzzle, -Z = grip, +Y = slide top -> keep Y = 0
-  if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
+  const pathLower = String(modelPath || '').toLowerCase();
+  // Explicit Phase 1/2 barrel alignment (+Z forward, +Y top):
+  // - rifle_hk416.glb exports with +X = barrel tip, -X = stock -> rotation.y = -PI/2
+  // - weapon_pistol.glb exports with +Z = muzzle, -Z = grip, +Y = slide top -> rotation.y = 0
+  if (pathLower.includes('rifle_hk416')) {
     orientGroup.rotation.y = -Math.PI / 2;
-    orientGroup.updateMatrixWorld(true);
+  } else if (pathLower.includes('weapon_pistol')) {
+    orientGroup.rotation.y = 0;
+  } else if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
+    orientGroup.rotation.y = -Math.PI / 2;
   }
+  orientGroup.updateMatrixWorld(true);
 
   const orientedBox = new THREE.Box3().setFromObject(orientGroup);
   const orientedSize = new THREE.Vector3();
@@ -499,7 +511,7 @@ async function setWeapon(rawWeaponType, modelPath = null) {
       });
       const wrapper = new THREE.Group();
       wrapper.name = `PreviewWeapon_${weaponType}`;
-      normalizeAndPlaceWeapon(wrapper, modelScene, weaponType);
+      normalizeAndPlaceWeapon(wrapper, modelScene, weaponType, modelPath);
       activeWeaponSocket.add(wrapper);
       activeWeaponMesh = wrapper;
       state.activeWeaponSource = 'GLB';
@@ -1081,9 +1093,14 @@ try {
         activeWeaponMesh.quaternion.copy(_tmpParentWorldQ).multiply(_tmpStageWorldQ).multiply(_tmpRecoilQ);
         activeWeaponMesh.position.set(0, 0, state.recoilPosZ).applyQuaternion(activeWeaponMesh.quaternion);
       }
-    } else if (!state.celebrating && state.activeWeaponType === 'melee' && activeWeaponMesh) {
+    } else if (activeWeaponMesh) {
+      // Lock cleanly with zero stale recoil or double-flip during melee or celebration states
       activeWeaponMesh.position.set(0, 0, 0);
-      activeWeaponMesh.rotation.set(0.18, 0, 0);
+      if (!state.celebrating && state.activeWeaponType === 'melee') {
+        activeWeaponMesh.rotation.set(0, 0, 0);
+      } else {
+        activeWeaponMesh.quaternion.identity();
+      }
     }
 
     if (pedestalRing && pedestalRing.material) {
