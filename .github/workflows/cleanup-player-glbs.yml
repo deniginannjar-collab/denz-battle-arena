@@ -1,0 +1,51 @@
+name: Cleanup Legacy Player GLBs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Remove legacy player animation GLBs
+        run: |
+          git rm -f --ignore-unmatch \
+            app/src/main/assets/models/Meshy_AI_soldier_sf_20261226_animate.glb \
+            app/src/main/assets/models/avatar_brag_claps.glb \
+            app/src/main/assets/models/crawl_forward.glb \
+            app/src/main/assets/models/death_kneel_right.glb \
+            app/src/main/assets/models/grenade_throw.glb \
+            app/src/main/assets/models/hit_react.glb \
+            app/src/main/assets/models/melee_dagger_combo.glb \
+            app/src/main/assets/models/melee_sword_slash.glb \
+            app/src/main/assets/models/pistol_fire.glb \
+            app/src/main/assets/models/prone_idle.glb \
+            app/src/main/assets/models/rifle_aim_walk.glb \
+            app/src/main/assets/models/rifle_fire.glb \
+            app/src/main/assets/models/rifle_kneel_aim.glb \
+            app/src/main/assets/models/rifle_reload.glb \
+            app/src/main/assets/models/rifle_run.glb
+
+      - name: Commit and push if changes exist
+        run: |
+          if git diff --cached --quiet; then
+            echo "No legacy player animation GLBs left to remove."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore(arena): remove legacy player animation GLBs"
+            git push origin main
+          fi
+
+      - name: Verify contents of app/src/main/assets/models/
+        run: ls -la app/src/main/assets/models/
