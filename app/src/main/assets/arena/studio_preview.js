@@ -33,6 +33,10 @@ const state = {
   activeWeaponSource: 'NONE',
   weaponSocketMode: 'NONE',
   weaponLoadRequestId: 0,
+  muzzleFlashTimer: 0,
+  recoilAmount: 0,
+  recoilPosZ: 0,
+  recoilPitchX: 0,
 };
 
 const modelCache = new Map();
@@ -46,7 +50,9 @@ let stageGroup = null;
 let activeModel = null;
 let activeWeaponSocket = null;
 let activeWeaponMesh = null;
+let activeMuzzleFlash = null;
 let activeRightHandBone = null;
+let activeRightShoulderBone = null;
 let activeRightArmBone = null;
 let activeRightForeArmBone = null;
 let activeRightArmBaseQuat = null;
@@ -178,6 +184,11 @@ function triggerCelebration(preferredClip = null, durationSec = 2.6) {
 }
 
 function clearActiveWeapon() {
+  activeMuzzleFlash = null;
+  state.muzzleFlashTimer = 0;
+  state.recoilAmount = 0;
+  state.recoilPosZ = 0;
+  state.recoilPitchX = 0;
   if (activeWeaponMesh) {
     if (activeWeaponMesh.parent) {
       activeWeaponMesh.parent.remove(activeWeaponMesh);
@@ -195,6 +206,7 @@ function clearWeaponSocket() {
   }
   activeWeaponSocket = null;
   activeRightHandBone = null;
+  activeRightShoulderBone = null;
   activeRightArmBone = null;
   activeRightForeArmBone = null;
   activeRightArmBaseQuat = null;
@@ -273,6 +285,7 @@ function attachWeaponSocketToModel(model) {
     socket.scale.setScalar(invScale);
     handBone.add(socket);
     activeRightHandBone = handBone;
+    activeRightShoulderBone = findBoneByNames(model, ['mixamorig:RightShoulder', 'RightShoulder']);
     activeRightArmBone = findBoneByNames(model, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']);
     activeRightForeArmBone = findBoneByNames(model, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']);
     activeRightArmBaseQuat = activeRightArmBone ? activeRightArmBone.quaternion.clone() : null;
@@ -285,6 +298,45 @@ function attachWeaponSocketToModel(model) {
   }
   activeWeaponSocket = socket;
   return socket;
+}
+
+function createStudioMuzzleFlash(tipZ, tipY, scale = 1.0) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffd56a,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const group = new THREE.Group();
+  const planeA = new THREE.Mesh(new THREE.PlaneGeometry(0.16 * scale, 0.16 * scale), mat);
+  const planeB = new THREE.Mesh(new THREE.PlaneGeometry(0.16 * scale, 0.16 * scale), mat);
+  planeB.rotation.y = Math.PI / 2;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.045 * scale, 0.22 * scale, 6), mat);
+  cone.rotation.x = Math.PI / 2;
+  cone.position.z = 0.08 * scale;
+  group.add(planeA, planeB, cone);
+  group.position.set(0, tipY, tipZ);
+  group.visible = false;
+  return group;
+}
+
+function triggerFire() {
+  if (state.activeWeaponType === 'none' || state.activeWeaponType === 'melee' || !activeWeaponMesh) {
+    return false;
+  }
+  const power = state.activeWeaponType === 'shotgun' ? 1.0 : (state.activeWeaponType === 'rifle' ? 0.72 : 0.52);
+  state.muzzleFlashTimer = 0.11;
+  state.recoilAmount = power;
+  state.recoilPosZ = -power * 0.065;
+  state.recoilPitchX = -power * 0.20;
+  if (activeMuzzleFlash) {
+    activeMuzzleFlash.visible = true;
+    activeMuzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+  }
+  notifyHost('WEAPON_FIRED', { weaponType: state.activeWeaponType, source: state.activeWeaponSource });
+  return true;
 }
 
 function buildProceduralWeaponMesh(weaponType) {
@@ -329,37 +381,70 @@ function buildProceduralWeaponMesh(weaponType) {
     muzzle.position.set(0, 0.008, 0.12);
     group.add(slide, handle, muzzle);
   }
+  if (weaponType !== 'melee') {
+    const tipZ = weaponType === 'rifle' ? 0.48 : (weaponType === 'shotgun' ? 0.50 : 0.14);
+    const tipY = weaponType === 'pistol' ? 0.008 : 0.02;
+    const flash = createStudioMuzzleFlash(tipZ, tipY, weaponType === 'shotgun' ? 1.3 : 1.0);
+    group.add(flash);
+    activeMuzzleFlash = flash;
+  }
   return group;
 }
 
 function normalizeAndPlaceWeapon(wrapper, modelScene, weaponType) {
+  const orientGroup = new THREE.Group();
+  orientGroup.name = 'StudioWeaponOrient';
+  orientGroup.add(modelScene);
+
   modelScene.updateMatrixWorld(true);
   const rawBox = new THREE.Box3().setFromObject(modelScene);
   const rawSize = new THREE.Vector3();
-  const rawCenter = new THREE.Vector3();
   rawBox.getSize(rawSize);
-  rawBox.getCenter(rawCenter);
 
+  // Align barrel forward along +Z:
+  // - rifle_hk416.glb exports with +X = barrel tip, -X = stock -> rotate Y by -PI/2 so +X -> +Z
+  // - weapon_pistol.glb exports with +Z = muzzle, -Z = grip, +Y = slide top -> keep Y = 0
+  if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
+    orientGroup.rotation.y = -Math.PI / 2;
+    orientGroup.updateMatrixWorld(true);
+  }
+
+  const orientedBox = new THREE.Box3().setFromObject(orientGroup);
+  const orientedSize = new THREE.Vector3();
+  orientedBox.getSize(orientedSize);
+  const maxDim = Math.max(0.01, orientedSize.x, orientedSize.y, orientedSize.z);
   const targetLen =
     weaponType === 'rifle' ? 0.72 :
     weaponType === 'shotgun' ? 0.68 :
     weaponType === 'melee' ? 0.50 : 0.24;
-  const maxDim = Math.max(0.01, rawSize.x, rawSize.y, rawSize.z);
   const scaleFactor = targetLen / maxDim;
-  modelScene.scale.setScalar(scaleFactor);
-  modelScene.position.set(-rawCenter.x * scaleFactor, -rawCenter.y * scaleFactor, -rawCenter.z * scaleFactor);
+  orientGroup.scale.setScalar(scaleFactor);
+  orientGroup.updateMatrixWorld(true);
 
-  // Arah laras depan menghadap keluar dari tangan kanan
-  if (rawSize.x > rawSize.z * 1.15 && rawSize.x >= rawSize.y) {
-    wrapper.rotation.y = Math.PI / 2;
+  const scaledBox = new THREE.Box3().setFromObject(orientGroup);
+  const center = new THREE.Vector3();
+  const scaledSize = new THREE.Vector3();
+  scaledBox.getCenter(center);
+  scaledBox.getSize(scaledSize);
+
+  // Anchor grip near wrapper origin so barrel projects cleanly forward along +Z
+  orientGroup.position.x -= center.x;
+  orientGroup.position.y -= center.y - scaledSize.y * 0.14;
+  orientGroup.position.z -= scaledBox.min.z + scaledSize.z * (weaponType === 'pistol' ? 0.24 : 0.34);
+  orientGroup.updateMatrixWorld(true);
+
+  const finalBox = new THREE.Box3().setFromObject(orientGroup);
+  wrapper.rotation.set(0, 0, 0);
+  wrapper.position.set(0, 0, 0);
+  wrapper.add(orientGroup);
+
+  if (weaponType !== 'melee') {
+    const tipZ = finalBox.max.z + 0.015;
+    const tipY = finalBox.max.y * 0.72 + finalBox.min.y * 0.28;
+    const flash = createStudioMuzzleFlash(tipZ, tipY, weaponType === 'shotgun' ? 1.35 : (weaponType === 'rifle' ? 1.15 : 0.85));
+    wrapper.add(flash);
+    activeMuzzleFlash = flash;
   }
-  if (state.weaponSocketMode === 'BONE_RIGHT_HAND') {
-    wrapper.position.set(0.02, 0.04, 0.04);
-    wrapper.rotation.x = weaponType === 'melee' ? 0.1 : 0.05;
-  } else {
-    wrapper.position.set(0, 0, 0.08);
-  }
-  wrapper.add(modelScene);
 }
 
 async function fetchWeaponAssetBuffer(modelPath) {
@@ -882,6 +967,7 @@ try {
   window.DenzStudioPreview = {
     loadCharacter,
     setWeapon,
+    triggerFire,
     triggerCelebration,
     renderWeaponThumbnails,
     resize,
@@ -899,6 +985,38 @@ try {
     },
   };
 
+  const _tmpBonePos = new THREE.Vector3();
+  const _tmpChildPos = new THREE.Vector3();
+  const _tmpCurDir = new THREE.Vector3();
+  const _tmpDeltaQ = new THREE.Quaternion();
+  const _tmpCurWorldQ = new THREE.Quaternion();
+  const _tmpTargetWorldQ = new THREE.Quaternion();
+  const _tmpParentWorldQ = new THREE.Quaternion();
+  const _tmpStageWorldQ = new THREE.Quaternion();
+  const _tmpAimDir = new THREE.Vector3();
+  const _tmpRecoilEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _tmpRecoilQ = new THREE.Quaternion();
+
+  function applyStudioBoneAim(bone, targetChild, desiredWorldDir, blend) {
+    if (!bone || !targetChild || blend <= 0.005) return;
+    bone.updateWorldMatrix(true, false);
+    targetChild.updateWorldMatrix(true, false);
+    bone.getWorldPosition(_tmpBonePos);
+    targetChild.getWorldPosition(_tmpChildPos);
+    _tmpCurDir.subVectors(_tmpChildPos, _tmpBonePos);
+    if (_tmpCurDir.lengthSq() <= 0.0001) return;
+    _tmpCurDir.normalize();
+    _tmpDeltaQ.setFromUnitVectors(_tmpCurDir, desiredWorldDir);
+    bone.getWorldQuaternion(_tmpCurWorldQ);
+    _tmpTargetWorldQ.multiplyQuaternions(_tmpDeltaQ, _tmpCurWorldQ);
+    if (bone.parent) {
+      bone.parent.getWorldQuaternion(_tmpParentWorldQ);
+      _tmpParentWorldQ.invert();
+      _tmpTargetWorldQ.premultiply(_tmpParentWorldQ);
+    }
+    bone.quaternion.slerp(_tmpTargetWorldQ, Math.min(1, blend));
+  }
+
   let lastTs = performance.now();
   function animate(now) {
     requestAnimationFrame(animate);
@@ -907,17 +1025,6 @@ try {
 
     if (activeMixer) {
       activeMixer.update(dt);
-    }
-    // Pose grip halus pada lengan kanan saat memegang senjata di luar selebrasi
-    if (!state.celebrating && state.activeWeaponType !== 'none' && activeRightArmBone && activeRightArmBaseQuat) {
-      const gripPitch = state.activeWeaponType === 'melee' ? -0.35 : -0.58;
-      const gripDelta = new THREE.Quaternion().setFromEuler(new THREE.Euler(gripPitch, -0.12, 0.08));
-      const targetArm = activeRightArmBaseQuat.clone().multiply(gripDelta);
-      activeRightArmBone.quaternion.slerp(targetArm, Math.min(1, dt * 8));
-      if (activeRightForeArmBone && activeRightForeArmBaseQuat) {
-        const elbowDelta = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.32, 0.14, 0));
-        activeRightForeArmBone.quaternion.slerp(activeRightForeArmBaseQuat.clone().multiply(elbowDelta), Math.min(1, dt * 8));
-      }
     }
     if (state.celebrating) {
       state.celebrationTimer = Math.max(0, state.celebrationTimer - dt);
@@ -936,6 +1043,47 @@ try {
       const bounceProg = state.bounceTimer > 0 ? 1 - state.bounceTimer / 0.65 : 0;
       const hopY = state.bounceTimer > 0 ? Math.sin(bounceProg * Math.PI) * 0.14 : 0;
       stageGroup.position.y = hopY;
+      stageGroup.updateMatrixWorld(true);
+    }
+
+    if (state.muzzleFlashTimer > 0) {
+      state.muzzleFlashTimer = Math.max(0, state.muzzleFlashTimer - dt);
+      if (state.muzzleFlashTimer <= 0 && activeMuzzleFlash) {
+        activeMuzzleFlash.visible = false;
+      }
+    }
+    if (state.recoilAmount > 0) state.recoilAmount = Math.max(0, state.recoilAmount - dt * 7.5);
+    const recoilLerp = Math.min(1, dt * 11);
+    state.recoilPosZ += (0 - state.recoilPosZ) * recoilLerp;
+    state.recoilPitchX += (0 - state.recoilPitchX) * recoilLerp;
+
+    const isFirearm = state.activeWeaponType === 'pistol' || state.activeWeaponType === 'rifle' || state.activeWeaponType === 'shotgun';
+    if (!state.celebrating && isFirearm && stageGroup) {
+      stageGroup.getWorldQuaternion(_tmpStageWorldQ);
+      // Stance siap tembak / bidik forward (+Z di ruang karakter), axis-agnostic untuk Mixamo & Avaturn
+      _tmpAimDir.set(0, 0.06 + state.recoilAmount * 0.16, 1).normalize().applyQuaternion(_tmpStageWorldQ);
+      if (activeRightShoulderBone && activeRightArmBone) {
+        applyStudioBoneAim(activeRightShoulderBone, activeRightArmBone, _tmpAimDir, 0.25);
+      }
+      if (activeRightArmBone && activeRightHandBone) {
+        applyStudioBoneAim(activeRightArmBone, activeRightHandBone, _tmpAimDir, 0.78);
+      }
+      if (activeRightForeArmBone && activeRightHandBone) {
+        applyStudioBoneAim(activeRightForeArmBone, activeRightHandBone, _tmpAimDir, 0.56);
+      }
+      // Kunci orientasi senjata agar laras (+Z) selalu lurus ke depan & optic/slide selalu di atas (+Y)
+      if (activeWeaponMesh && activeWeaponSocket) {
+        activeWeaponSocket.updateWorldMatrix(true, false);
+        activeWeaponSocket.getWorldQuaternion(_tmpParentWorldQ);
+        _tmpParentWorldQ.invert();
+        _tmpRecoilEuler.set(state.recoilPitchX, 0, 0, 'YXZ');
+        _tmpRecoilQ.setFromEuler(_tmpRecoilEuler);
+        activeWeaponMesh.quaternion.copy(_tmpParentWorldQ).multiply(_tmpStageWorldQ).multiply(_tmpRecoilQ);
+        activeWeaponMesh.position.set(0, 0, state.recoilPosZ).applyQuaternion(activeWeaponMesh.quaternion);
+      }
+    } else if (!state.celebrating && state.activeWeaponType === 'melee' && activeWeaponMesh) {
+      activeWeaponMesh.position.set(0, 0, 0);
+      activeWeaponMesh.rotation.set(0.18, 0, 0);
     }
 
     if (pedestalRing && pedestalRing.material) {

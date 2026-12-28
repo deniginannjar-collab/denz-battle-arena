@@ -83,6 +83,20 @@ export function captureTargetBindRig(targetRoot, targetBones) {
     }
   });
 
+  // Sort strictly top-down (parents before children). Mixamo/Avaturn GLBs often store
+  // leaf bones earlier in node arrays; bottom-up processing breaks parentWorld lookup and
+  // double-rotates torso/head/legs upside-down on crouch, prone, crawl, hit_react, and death.
+  const computeDepth = (node) => {
+    let d = 0;
+    let cur = node;
+    while (cur && cur.parent) {
+      d++;
+      cur = cur.parent;
+    }
+    return d;
+  };
+  orderedBones.sort((a, b) => computeDepth(a) - computeDepth(b));
+
   const bindWorldQuatByName = new Map();
   const parentWorldQuatByName = new Map();
   const bindLocalQuatByName = new Map();
@@ -149,6 +163,24 @@ function clipAlreadyMatchesTarget(clip, targetBoneNamesSet) {
   return total > 0 && matched >= Math.max(3, Math.floor(total * 0.4));
 }
 
+function enforceQuaternionContinuity(values) {
+  if (!values || values.length < 8) return values;
+  for (let i = 4; i < values.length; i += 4) {
+    const dot =
+      values[i - 4] * values[i] +
+      values[i - 3] * values[i + 1] +
+      values[i - 2] * values[i + 2] +
+      values[i - 1] * values[i + 3];
+    if (dot < 0) {
+      values[i] = -values[i];
+      values[i + 1] = -values[i + 1];
+      values[i + 2] = -values[i + 2];
+      values[i + 3] = -values[i + 3];
+    }
+  }
+  return values;
+}
+
 export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName, options = {}) {
   if (!sourceGltf || !sourceGltf.scene || !targetBindRig) return null;
   const rawClip = selectPrimaryActionClip(sourceGltf.animations);
@@ -157,6 +189,11 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
   if (clipAlreadyMatchesTarget(rawClip, targetBindRig.boneNamesSet)) {
     const direct = rawClip.clone();
     if (canonicalName) direct.name = canonicalName;
+    for (const track of direct.tracks || []) {
+      if (track && /\.quaternion$/i.test(track.name) && track.values) {
+        enforceQuaternionContinuity(track.values);
+      }
+    }
     return direct;
   }
 
@@ -191,6 +228,18 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
     sourceBindWorldInv.set(targetBone.name, srcBindWorld.invert());
     mappedPairs.push({ targetBone, srcObj, isHip: targetBone.name === targetBindRig.hipBoneName });
   }
+
+  // Ensure mappedPairs is strictly top-down (parent before child)
+  const getDepth = (node) => {
+    let d = 0;
+    let cur = node;
+    while (cur && cur.parent) {
+      d++;
+      cur = cur.parent;
+    }
+    return d;
+  };
+  mappedPairs.sort((a, b) => getDepth(a.targetBone) - getDepth(b.targetBone));
 
   if (mappedPairs.length < 4) {
     return null;
@@ -297,11 +346,12 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
   }
   for (const pair of mappedPairs) {
     const tName = pair.targetBone.name;
+    const qArr = enforceQuaternionContinuity(quatValuesMap.get(tName));
     tracks.push(
       new THREE.QuaternionKeyframeTrack(
         `${tName}.quaternion`,
         times,
-        quatValuesMap.get(tName)
+        qArr
       )
     );
   }
@@ -310,6 +360,8 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
   outClip.userData = {
     sourceClipName: rawClip.name,
     retargetedFrom: 'UE5_COSINDRA_TO_TARGET',
+    topDownRetargeted: true,
+    mappedBoneCount: mappedPairs.length,
   };
   return outClip;
 }

@@ -1921,9 +1921,11 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
   const smoothFade = Math.max(0.08, Math.min(0.25, Number(fadeSec) || 0.2));
   const prevClipName = String(state.activeAnimName || '').toLowerCase();
   const enteringNewClip = activeHeroAction && activeHeroAction !== nextAction;
-  const exitingFloorPose = /prone|crawl|death|dead|kneel/.test(prevClipName) && !/prone|crawl|death|dead|kneel/.test(String(clipKey).toLowerCase());
+  const exitingFloorOrReactPose =
+    /prone|crawl|death|dead|kneel|hit_react/.test(prevClipName) &&
+    !/prone|crawl|death|dead|kneel|hit_react/.test(String(clipKey).toLowerCase());
   if (enteringNewClip) {
-    resetHeroPoseState({ resetBones: exitingFloorPose });
+    resetHeroPoseState({ resetBones: exitingFloorOrReactPose });
   }
   nextAction.reset();
   nextAction.enabled = true;
@@ -2197,6 +2199,8 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   heroActions.clear();
   heroActionList.length = 0;
   state.heroAnimations = [];
+  state.loadedExternalClips = {};
+  state.failedExternalClips = {};
   state.activeAnimName = null;
   state.activeAnimIndex = -1;
   activeHeroAction = null;
@@ -3055,8 +3059,8 @@ try {
           notifyAmmoState();
         }
         // Dedicated firearm FIRE state — never play wide melee sword-swing clips on rifles/pistols/shotguns.
-        state.player.fireTimer = 0.24;
-        state.aimHoldTimer = 1.25;
+        state.player.fireTimer = 0.28;
+        state.aimHoldTimer = 1.45;
         state.player.attackTimer = 0;
 
         playWeaponFireAnimation(state.weaponType);
@@ -3148,6 +3152,19 @@ try {
     }
   };
 
+  const _wpSockInvQ = new THREE.Quaternion();
+  const _wpPlayerQ = new THREE.Quaternion();
+  const _wpRecoilEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _wpRecoilQ = new THREE.Quaternion();
+  const _wpAimDir = new THREE.Vector3();
+  const _wpBonePos = new THREE.Vector3();
+  const _wpChildPos = new THREE.Vector3();
+  const _wpCurDir = new THREE.Vector3();
+  const _wpDeltaQ = new THREE.Quaternion();
+  const _wpCurWorldQ = new THREE.Quaternion();
+  const _wpTargetWorldQ = new THREE.Quaternion();
+  const _wpParentWorldQ = new THREE.Quaternion();
+
   let lastTs = performance.now();
   let tick = 0;
   function animate(now) {
@@ -3184,7 +3201,12 @@ try {
 
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
     if (p.fireTimer > 0) p.fireTimer = Math.max(0, p.fireTimer - dt);
-    if (p.hitReactTimer > 0) p.hitReactTimer = Math.max(0, p.hitReactTimer - dt);
+    if (p.hitReactTimer > 0) {
+      p.hitReactTimer = Math.max(0, p.hitReactTimer - dt);
+      if (p.hitReactTimer <= 0 && !p.isDead) {
+        resetHeroPoseState({ resetBones: true });
+      }
+    }
     if (p.meleeTimer > 0) p.meleeTimer = Math.max(0, p.meleeTimer - dt);
     if (p.grenadeCooldown > 0) p.grenadeCooldown = Math.max(0, p.grenadeCooldown - dt);
     if (p.grenadeTimer > 0) p.grenadeTimer = Math.max(0, p.grenadeTimer - dt);
@@ -3280,7 +3302,7 @@ try {
         const deadKey = findAnimKeyByKeywords(['death_kneel_right', 'kneeling_death', 'dead', 'death', 'die']);
         if (deadKey) playHeroAnimation(deadKey, 0.15, true, 1.0);
       } else if (
-        p.y <= 0.05 &&
+        (p.y - groundFloorY) <= 0.06 &&
         p.ariseTimer <= 0 &&
         p.hitReactTimer <= 0 &&
         p.grenadeTimer <= 0 &&
@@ -3453,14 +3475,25 @@ try {
       mysticForestEnv.update(camera);
     }
 
-    // Axis-agnostic upper-body forward aim pose overlay after heroMixer.update(dt)
-    const shouldAim = state.weaponVisible && state.weaponType !== 'none' && !p.isDead && state.aimHoldTimer > 0 && p.defendTimer <= 0 && p.emoteTimer <= 0;
-    const targetAimWeight = shouldAim ? 0.78 : 0.0;
+    // Axis-agnostic upper-body ready-to-fire / aim stance overlay after heroMixer.update(dt)
+    const isFirearmReady = state.weaponVisible && state.weaponType !== 'none' && state.weaponType !== 'melee';
+    const shouldRaiseAim =
+      isFirearmReady &&
+      !p.isDead &&
+      p.posture !== 'PRONE' &&
+      p.reloadTimer <= 0 &&
+      p.grenadeTimer <= 0 &&
+      p.hitReactTimer <= 0 &&
+      p.defendTimer <= 0 &&
+      p.emoteTimer <= 0;
+    const targetAimWeight = shouldRaiseAim
+      ? ((state.aimHoldTimer > 0 || p.fireTimer > 0) ? 0.88 : (mag > 0.6 ? 0.28 : 0.62))
+      : 0.0;
     state.aimBlendWeight += (targetAimWeight - state.aimBlendWeight) * Math.min(1, dt * 12);
     if (heroRightHandBone && state.aimBlendWeight > 0.01) {
-      const aimDir = new THREE.Vector3(
+      _wpAimDir.set(
         Math.sin(p.yaw),
-        0.05 + state.recoilAmount * 0.14,
+        0.06 + state.recoilAmount * 0.16,
         Math.cos(p.yaw)
       ).normalize();
 
@@ -3468,24 +3501,20 @@ try {
         if (!bone || !targetChild || blendFactor <= 0.005) return;
         bone.updateWorldMatrix(true, false);
         targetChild.updateWorldMatrix(true, false);
-        const boneWorld = new THREE.Vector3();
-        const childWorld = new THREE.Vector3();
-        bone.getWorldPosition(boneWorld);
-        targetChild.getWorldPosition(childWorld);
-        const curDir = new THREE.Vector3().subVectors(childWorld, boneWorld);
-        if (curDir.lengthSq() <= 0.0001) return;
-        curDir.normalize();
-        const deltaWorldQuat = new THREE.Quaternion().setFromUnitVectors(curDir, aimDir);
-        const curWorldQuat = new THREE.Quaternion();
-        bone.getWorldQuaternion(curWorldQuat);
-        const targetWorldQuat = deltaWorldQuat.multiply(curWorldQuat);
-        const parentWorldQuat = new THREE.Quaternion();
+        bone.getWorldPosition(_wpBonePos);
+        targetChild.getWorldPosition(_wpChildPos);
+        _wpCurDir.subVectors(_wpChildPos, _wpBonePos);
+        if (_wpCurDir.lengthSq() <= 0.0001) return;
+        _wpCurDir.normalize();
+        _wpDeltaQ.setFromUnitVectors(_wpCurDir, _wpAimDir);
+        bone.getWorldQuaternion(_wpCurWorldQ);
+        _wpTargetWorldQ.multiplyQuaternions(_wpDeltaQ, _wpCurWorldQ);
         if (bone.parent) {
-          bone.parent.getWorldQuaternion(parentWorldQuat);
-          parentWorldQuat.invert();
+          bone.parent.getWorldQuaternion(_wpParentWorldQ);
+          _wpParentWorldQ.invert();
+          _wpTargetWorldQ.premultiply(_wpParentWorldQ);
         }
-        const targetLocalQuat = parentWorldQuat.multiply(targetWorldQuat);
-        bone.quaternion.slerp(targetLocalQuat, blendFactor);
+        bone.quaternion.slerp(_wpTargetWorldQ, blendFactor);
       };
 
       // Light shoulder bracing -> primary upper-arm aim -> forearm barrel leveling
@@ -3493,10 +3522,10 @@ try {
         applyBoneAimAssist(heroRightShoulderBone, heroRightArmBone, state.aimBlendWeight * 0.24);
       }
       if (heroRightArmBone) {
-        applyBoneAimAssist(heroRightArmBone, heroRightHandBone, state.aimBlendWeight * 0.72);
+        applyBoneAimAssist(heroRightArmBone, heroRightHandBone, state.aimBlendWeight * 0.78);
       }
       if (heroRightForeArmBone) {
-        applyBoneAimAssist(heroRightForeArmBone, heroRightHandBone, state.aimBlendWeight * 0.45);
+        applyBoneAimAssist(heroRightForeArmBone, heroRightHandBone, state.aimBlendWeight * 0.56);
       }
     }
 
@@ -3528,15 +3557,34 @@ try {
     state.recoilPosZ += (0 - state.recoilPosZ) * recoilLerp;
     state.recoilPitchX += (0 - state.recoilPitchX) * recoilLerp;
     if (weaponSocketRight) {
-      // Crisp procedural kickback along z + upward muzzle pitch with smooth lerp recovery
-      weaponSocketRight.position.z = weaponBasePos.z + state.recoilPosZ;
-      if (state.socketMode === 'BONE_RIGHT_HAND') {
-        weaponSocketRight.rotation.x = weaponBaseRot.x + state.recoilPitchX;
-      }
+      weaponSocketRight.position.copy(weaponBasePos);
+      weaponSocketRight.rotation.copy(weaponBaseRot);
     }
     if (weaponPivot) {
-      weaponPivot.position.z = state.recoilPosZ * 0.72;
-      weaponPivot.rotation.x = state.recoilPitchX * 1.05;
+      if (
+        isFirearmReady &&
+        !p.isDead &&
+        p.reloadTimer <= 0 &&
+        p.grenadeTimer <= 0 &&
+        p.defendTimer <= 0 &&
+        p.emoteTimer <= 0 &&
+        weaponSocketRight
+      ) {
+        // Lock firearm barrel (+Z) cleanly along hero forward yaw (+ recoil pitch UP) and top rail (+Y) upright,
+        // working identically across Mixamo (soldier_sf.glb), Avaturn (hero_male.glb), and all poses.
+        weaponSocketRight.updateWorldMatrix(true, false);
+        weaponSocketRight.getWorldQuaternion(_wpSockInvQ);
+        _wpSockInvQ.invert();
+        _wpPlayerQ.copy(playerGroup.quaternion);
+        _wpRecoilEuler.set(state.recoilPitchX, 0, 0, 'YXZ');
+        _wpRecoilQ.setFromEuler(_wpRecoilEuler);
+        weaponPivot.quaternion.copy(_wpSockInvQ).multiply(_wpPlayerQ).multiply(_wpRecoilQ);
+        weaponPivot.position.set(0, 0, state.recoilPosZ).applyQuaternion(weaponPivot.quaternion);
+      } else {
+        weaponPivot.quaternion.identity();
+        weaponPivot.position.set(0, 0, state.recoilPosZ * 0.72);
+        weaponPivot.rotation.x = state.recoilPitchX * 0.85;
+      }
     }
     if (activeWeaponNodes) {
       if (activeWeaponNodes.slide && activeWeaponNodes.slideBasePos) {
