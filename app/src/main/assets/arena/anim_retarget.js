@@ -339,11 +339,19 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
   action.clampWhenFinished = true;
   action.play();
 
+  const clipKeyLower = String(canonicalName || rawClip.name || '').toLowerCase();
+  const poseRole = /prone|crawl/.test(clipKeyLower)
+    ? 'PRONE'
+    : (/kneel_aim|aim_walk|crouch/.test(clipKeyLower)
+      ? 'CROUCH'
+      : (/hit_react|gut_punch/.test(clipKeyLower) ? 'HIT_REACT' : 'OTHER'));
+
   const tmpSrcWorldQ = new THREE.Quaternion();
   const tmpDeltaQ = new THREE.Quaternion();
   const tmpTargetWorldQ = new THREE.Quaternion();
   const tmpParentWorldQInv = new THREE.Quaternion();
   const tmpTargetLocalQ = new THREE.Quaternion();
+  const tmpIdentityQ = new THREE.Quaternion();
   const tmpSrcHipWorld = new THREE.Vector3();
   const frameTargetWorldQ = new Map();
 
@@ -364,6 +372,15 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
       const srcInv = sourceBindWorldInv.get(tName);
       const tgtBindW = targetBindRig.bindWorldQuatByName.get(tName);
       tmpDeltaQ.multiplyQuaternions(tmpSrcWorldQ, srcInv);
+      // Prevent extreme backward/sideways hip bending during HIT_REACT across disparate rigs
+      if (poseRole === 'HIT_REACT' && pair.isHip) {
+        const clampedW = Math.min(1, Math.max(-1, Math.abs(tmpDeltaQ.w)));
+        const angle = 2 * Math.acos(clampedW);
+        const maxHitAngle = 0.58; // ~33 deg max recoil
+        if (angle > maxHitAngle && angle > 0.001) {
+          tmpDeltaQ.slerp(tmpIdentityQ, 1 - maxHitAngle / angle);
+        }
+      }
       tmpTargetWorldQ.multiplyQuaternions(tmpDeltaQ, tgtBindW);
       frameTargetWorldQ.set(tName, tmpTargetWorldQ.clone());
 
@@ -388,9 +405,16 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
     if (hipPosValues && srcHipObj) {
       srcHipObj.getWorldPosition(tmpSrcHipWorld);
       const dy = (tmpSrcHipWorld.y - srcHipBindWorld.y) * hipScale;
+      const bindY = targetBindRig.hipBindLocalPos.y;
+      let safeY = Math.max(0.10, bindY + dy);
+      if (poseRole === 'PRONE') {
+        safeY = Math.max(0.10, Math.min(Math.max(0.24, bindY * 0.48), safeY));
+      } else if (poseRole === 'CROUCH') {
+        safeY = Math.max(Math.max(0.32, bindY * 0.42), Math.min(bindY * 0.88, safeY));
+      }
       const off = i * 3;
       hipPosValues[off] = targetBindRig.hipBindLocalPos.x;
-      hipPosValues[off + 1] = Math.max(0.08, targetBindRig.hipBindLocalPos.y + dy);
+      hipPosValues[off + 1] = safeY;
       hipPosValues[off + 2] = targetBindRig.hipBindLocalPos.z;
     }
   }
@@ -431,6 +455,7 @@ export function retargetClipToTargetRig(sourceGltf, targetBindRig, canonicalName
     sourceRootTracksStripped: sourceStats.rootTracksStripped,
     sourceSignFlipsFixed: sourceStats.signFlipsFixed,
     outputSignFlipsFixed: outputFlipsFixed,
+    poseRole,
     mappedBoneCount: mappedPairs.length,
   };
   return outClip;

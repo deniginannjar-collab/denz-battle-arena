@@ -32,6 +32,10 @@ const state = {
   activeWeaponModelPath: null,
   activeWeaponSource: 'NONE',
   weaponSocketMode: 'NONE',
+  weaponAttached: false,
+  boneFoundName: null,
+  weaponClipCount: 0,
+  weaponWorldDim: 0,
   weaponLoadRequestId: 0,
   muzzleFlashTimer: 0,
   recoilAmount: 0,
@@ -197,6 +201,8 @@ function clearActiveWeapon() {
     activeWeaponMesh = null;
   }
   state.activeWeaponSource = 'NONE';
+  state.weaponAttached = false;
+  state.weaponWorldDim = 0;
 }
 
 function clearWeaponSocket() {
@@ -212,6 +218,7 @@ function clearWeaponSocket() {
   activeRightArmBaseQuat = null;
   activeRightForeArmBaseQuat = null;
   state.weaponSocketMode = 'NONE';
+  state.boneFoundName = null;
 }
 
 function clearCurrentModel() {
@@ -273,28 +280,131 @@ function findBoneByNames(root, names) {
   return null;
 }
 
+const _tmpSocketWorldScale = new THREE.Vector3(1, 1, 1);
+
+function safeInvScaleComponent(v) {
+  if (!Number.isFinite(v) || Math.abs(v) < 0.0001) return 1.0;
+  return Math.max(0.01, Math.min(200.0, 1.0 / Math.abs(v)));
+}
+
+function countWeaponActionClips() {
+  let count = 0;
+  for (const key of actionsMap.keys()) {
+    if (/weapon|pistol|rifle|shotgun|fire|shoot|aim|reload|melee|sword|dagger|attack/i.test(key)) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function attachWeaponFallbackAnchor(socket) {
+  if (!socket || !stageGroup) return socket;
+  if (socket.parent) socket.parent.remove(socket);
+  socket.scale.set(1, 1, 1);
+  socket.rotation.set(0, 0, 0);
+  socket.position.set(0.24, 1.18, 0.24);
+  stageGroup.add(socket);
+  state.weaponSocketMode = 'STATIC_OFFSET_FALLBACK';
+  return socket;
+}
+
+function ensureWeaponWorldVisibilityGuard(wrapper, weaponType) {
+  if (!wrapper) return 0;
+  wrapper.visible = true;
+  wrapper.traverse((obj) => {
+    obj.visible = true;
+    if (obj.isMesh) {
+      obj.frustumCulled = false;
+    }
+  });
+  if (stageGroup) stageGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(wrapper);
+  const sz = new THREE.Vector3();
+  box.getSize(sz);
+  let maxDim = Math.max(sz.x, sz.y, sz.z);
+  const targetLen =
+    weaponType === 'rifle' ? 0.72 :
+    weaponType === 'shotgun' ? 0.68 :
+    weaponType === 'melee' ? 0.50 : 0.24;
+
+  // Guard against scale=0, degenerate bone scale, or clipped/invisible weapon mesh
+  if (!Number.isFinite(maxDim) || maxDim < 0.08 || maxDim > 1.35) {
+    console.warn(`[DenzStudioPreview][WeaponGuard] Dimensi senjata tidak normal (${maxDim}) untuk ${weaponType}; pindah ke fallback anchor dada/tangan.`);
+    if (activeWeaponSocket) {
+      attachWeaponFallbackAnchor(activeWeaponSocket);
+    }
+    wrapper.position.set(0, 0, 0);
+    wrapper.scale.set(1, 1, 1);
+    if (stageGroup) stageGroup.updateMatrixWorld(true);
+    const fbBox = new THREE.Box3().setFromObject(wrapper);
+    fbBox.getSize(sz);
+    maxDim = Math.max(sz.x, sz.y, sz.z);
+    if (Number.isFinite(maxDim) && maxDim > 0.001) {
+      const fixScale = targetLen / maxDim;
+      wrapper.scale.setScalar(fixScale);
+      if (stageGroup) stageGroup.updateMatrixWorld(true);
+      maxDim = targetLen;
+    }
+  }
+  return Number.isFinite(maxDim) ? Number(maxDim.toFixed(3)) : 0;
+}
+
+function emitWeaponDiag(weaponType, source) {
+  const payload = {
+    weaponType,
+    source,
+    socketMode: state.weaponSocketMode,
+    weaponAttached: state.weaponAttached,
+    boneFoundName: state.boneFoundName,
+    weaponClipCount: state.weaponClipCount,
+    worldMaxDim: state.weaponWorldDim,
+  };
+  console.log(
+    `[DenzStudioPreview][WeaponDiag] weaponAttached=${payload.weaponAttached} boneFoundName=${payload.boneFoundName || 'NONE'} weaponClipCount=${payload.weaponClipCount} type=${payload.weaponType} source=${payload.source} socket=${payload.socketMode} maxDim=${payload.worldMaxDim}`
+  );
+  notifyHost('WEAPON_EQUIPPED', payload);
+}
+
 function attachWeaponSocketToModel(model) {
   clearWeaponSocket();
   if (!model) return null;
+  model.updateMatrixWorld(true);
   const socket = new THREE.Group();
   socket.name = 'StudioWeaponSocketRight';
   const handBone = findRightHandBoneForPreview(model);
-  const invScale = model.scale.x > 0.0001 ? 1.0 / model.scale.x : 1.0;
 
   if (handBone) {
-    socket.scale.setScalar(invScale);
-    handBone.add(socket);
-    activeRightHandBone = handBone;
-    activeRightShoulderBone = findBoneByNames(model, ['mixamorig:RightShoulder', 'RightShoulder']);
-    activeRightArmBone = findBoneByNames(model, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']);
-    activeRightForeArmBone = findBoneByNames(model, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']);
-    activeRightArmBaseQuat = activeRightArmBone ? activeRightArmBone.quaternion.clone() : null;
-    activeRightForeArmBaseQuat = activeRightForeArmBone ? activeRightForeArmBone.quaternion.clone() : null;
-    state.weaponSocketMode = 'BONE_RIGHT_HAND';
+    handBone.updateWorldMatrix(true, false);
+    handBone.getWorldScale(_tmpSocketWorldScale);
+    const sx = _tmpSocketWorldScale.x;
+    const sy = _tmpSocketWorldScale.y;
+    const sz = _tmpSocketWorldScale.z;
+    const validScale =
+      Number.isFinite(sx) && Number.isFinite(sy) && Number.isFinite(sz) &&
+      Math.abs(sx) >= 0.0001 && Math.abs(sy) >= 0.0001 && Math.abs(sz) >= 0.0001;
+
+    if (validScale) {
+      socket.scale.set(
+        safeInvScaleComponent(sx),
+        safeInvScaleComponent(sy),
+        safeInvScaleComponent(sz)
+      );
+      handBone.add(socket);
+      activeRightHandBone = handBone;
+      activeRightShoulderBone = findBoneByNames(model, ['mixamorig:RightShoulder', 'RightShoulder']);
+      activeRightArmBone = findBoneByNames(model, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']);
+      activeRightForeArmBone = findBoneByNames(model, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']);
+      activeRightArmBaseQuat = activeRightArmBone ? activeRightArmBone.quaternion.clone() : null;
+      activeRightForeArmBaseQuat = activeRightForeArmBone ? activeRightForeArmBone.quaternion.clone() : null;
+      state.boneFoundName = handBone.name || 'RightHand';
+      state.weaponSocketMode = 'BONE_RIGHT_HAND';
+    } else {
+      state.boneFoundName = handBone.name || 'RightHand_BadScale';
+      attachWeaponFallbackAnchor(socket);
+    }
   } else {
-    socket.position.set(0.24, 1.18, 0.16);
-    stageGroup.add(socket);
-    state.weaponSocketMode = 'STATIC_OFFSET_FALLBACK';
+    state.boneFoundName = null;
+    attachWeaponFallbackAnchor(socket);
   }
   activeWeaponSocket = socket;
   return socket;
@@ -484,7 +594,7 @@ async function setWeapon(rawWeaponType, modelPath = null) {
 
   clearActiveWeapon();
   if (weaponType === 'none' || !activeWeaponSocket) {
-    notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'NONE', socketMode: state.weaponSocketMode });
+    emitWeaponDiag(weaponType, 'NONE');
     return;
   }
 
@@ -504,8 +614,9 @@ async function setWeapon(rawWeaponType, modelPath = null) {
         if (child.isMesh) {
           child.castShadow = true;
           child.receiveShadow = true;
+          child.frustumCulled = false;
           if (child.material && child.material.envMapIntensity !== undefined) {
-            child.material.envMapIntensity = 1.1;
+            child.material.envMapIntensity = 1.15;
           }
         }
       });
@@ -514,8 +625,10 @@ async function setWeapon(rawWeaponType, modelPath = null) {
       normalizeAndPlaceWeapon(wrapper, modelScene, weaponType, modelPath);
       activeWeaponSocket.add(wrapper);
       activeWeaponMesh = wrapper;
+      state.weaponWorldDim = ensureWeaponWorldVisibilityGuard(wrapper, weaponType);
+      state.weaponAttached = true;
       state.activeWeaponSource = 'GLB';
-      notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'GLB', socketMode: state.weaponSocketMode });
+      emitWeaponDiag(weaponType, 'GLB');
       return;
     } catch {
       // Lanjut ke fallback prosedural aman
@@ -530,8 +643,10 @@ async function setWeapon(rawWeaponType, modelPath = null) {
   }
   activeWeaponSocket.add(fallbackMesh);
   activeWeaponMesh = fallbackMesh;
+  state.weaponWorldDim = ensureWeaponWorldVisibilityGuard(fallbackMesh, weaponType);
+  state.weaponAttached = true;
   state.activeWeaponSource = 'PROCEDURAL_FALLBACK';
-  notifyHost('WEAPON_EQUIPPED', { weaponType, source: 'PROCEDURAL_FALLBACK', socketMode: state.weaponSocketMode });
+  emitWeaponDiag(weaponType, 'PROCEDURAL_FALLBACK');
 }
 
 function detectAvaturnRig(root) {
@@ -883,12 +998,16 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
       }
     }
 
+    state.weaponClipCount = countWeaponActionClips();
     state.ready = true;
     notifyHost('READY', {
       model: resolvedFile,
       animations: Array.from(actionsMap.keys()),
       isAvaturnRig: state.isAvaturnRig,
       weaponSocketMode: state.weaponSocketMode,
+      weaponAttached: state.weaponAttached,
+      boneFoundName: state.boneFoundName,
+      weaponClipCount: state.weaponClipCount,
     });
 
     // Capture the exact idle portrait thumbnail before firing celebration/equip
@@ -992,6 +1111,10 @@ try {
         weaponType: state.activeWeaponType,
         weaponSource: state.activeWeaponSource,
         weaponSocketMode: state.weaponSocketMode,
+        weaponAttached: state.weaponAttached,
+        boneFoundName: state.boneFoundName,
+        weaponClipCount: state.weaponClipCount,
+        weaponWorldDim: state.weaponWorldDim,
         hasWeapon: !!activeWeaponMesh,
       };
     },

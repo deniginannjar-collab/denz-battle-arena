@@ -121,6 +121,7 @@ fun StudioCharacterPreviewStage(
   val isPreviewMode = LocalInspectionMode.current
   val latestOnThumbnailReady by androidx.compose.runtime.rememberUpdatedState(onCharacterThumbnailReady)
   val latestPreset by androidx.compose.runtime.rememberUpdatedState(preset)
+  val latestActiveWeapon by androidx.compose.runtime.rememberUpdatedState(activeWeapon)
 
   val hopOffsetDp = remember { Animatable(0f) }
   val bounceScale = remember { Animatable(1f) }
@@ -208,16 +209,21 @@ fun StudioCharacterPreviewStage(
   }
 
   // Auto-equip active weapon into the 3D preview right-hand socket whenever weapon or model changes
-  LaunchedEffect(webPageLoaded, activeWeapon, web3DReadyModel) {
-    if (!webPageLoaded || webViewRef == null || web3DFailed || web3DReadyModel == null) return@LaunchedEffect
-    val assetPath = resolveWeaponModelAssetPath(context, activeWeapon)
+  fun dispatchWeaponEquip(view: WebView, weapon: ArenaWeaponType) {
+    val assetPath = resolveWeaponModelAssetPath(context, weapon)
     val js = buildString {
       append("window.DenzStudioPreview && window.DenzStudioPreview.setWeapon && window.DenzStudioPreview.setWeapon(")
-      append(JSONObject.quote(activeWeapon.wireId)).append(", ")
+      append(JSONObject.quote(weapon.wireId)).append(", ")
       append(if (assetPath != null) JSONObject.quote(assetPath) else "null")
       append(")")
     }
-    webViewRef?.evaluateJavascript(js, null)
+    view.evaluateJavascript(js, null)
+  }
+
+  LaunchedEffect(webPageLoaded, activeWeapon, web3DReadyModel) {
+    val view = webViewRef ?: return@LaunchedEffect
+    if (!webPageLoaded || web3DFailed || web3DReadyModel == null) return@LaunchedEffect
+    dispatchWeaponEquip(view, activeWeapon)
   }
 
   // Trigger one-shot offline 2D thumbnail rendering for populated weapon folders (cached, zero per-frame load)
@@ -368,7 +374,20 @@ fun StudioCharacterPreviewStage(
                     when (eventType) {
                       "READY" -> {
                         web3DFailed = false
-                        web3DReadyModel = json?.optString("model") ?: latestPreset.modelFileName
+                        val readyModel = json?.optString("model").orEmpty().ifBlank { latestPreset.modelFileName }
+                        web3DReadyModel = readyModel
+                        android.util.Log.d(
+                          "DenzStudioPreview",
+                          "READY model=$readyModel weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} socketMode=${json?.optString("weaponSocketMode", "NONE")}"
+                        )
+                        // Immediately flush currently selected weapon (handles Rifle/Pistol already selected at launch)
+                        dispatchWeaponEquip(this@apply, latestActiveWeapon)
+                      }
+                      "WEAPON_EQUIPPED" -> {
+                        android.util.Log.d(
+                          "DenzStudioPreview",
+                          "WEAPON_EQUIPPED type=${json?.optString("weaponType")} source=${json?.optString("source")} weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} maxDim=${json?.optDouble("worldMaxDim", 0.0)}"
+                        )
                       }
                       "THUMBNAIL" -> {
                         val dataUrl = json?.optString("dataUrl").orEmpty()
@@ -402,6 +421,7 @@ fun StudioCharacterPreviewStage(
                         }
                       }
                       "ERROR" -> {
+                        android.util.Log.w("DenzStudioPreview", "ERROR ${json?.optString("message")}")
                         web3DReadyModel = null
                       }
                     }

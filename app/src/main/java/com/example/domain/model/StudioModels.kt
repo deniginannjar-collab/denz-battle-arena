@@ -95,7 +95,7 @@ enum class ArenaCharacterPreset(
     label = "Explorer",
     roleTag = "Kosong",
     gender = CharacterGender.MALE,
-    armorStyle = "Ranger Khaki",
+    armorStyle = "Canopy Recon",
     accentHex = "#D6A962",
     isAvailable = false,
     modelFileName = "",

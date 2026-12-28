@@ -278,6 +278,10 @@ const state = {
   activeAnimIndex: -1,
   proceduralMotionActive: false,
   activePoseMode: 'INIT',
+  requestedStance: 'STAND',
+  appliedClipName: null,
+  poseFallbackUsed: false,
+  lastPoseDiagKey: '',
   rightHandBoneName: null,
   rightHandBoneFormat: null,
   socketMode: null,
@@ -506,6 +510,8 @@ let heroRightShoulderBone = null;
 let heroRightArmBone = null;
 let heroRightForeArmBone = null;
 let heroRightHandBone = null;
+let heroHeadBone = null;
+let heroHipsBone = null;
 const weaponMeshes = new Map();
 const weaponMuzzleFlashes = [];
 const activeTracers = [];
@@ -1729,12 +1735,19 @@ function setPlayerPosture(nextPosture) {
   }
   if (state.player.posture !== resolved) {
     state.player.posture = resolved;
+    state.requestedStance = resolved;
     const groundY = mysticForestEnv ? mysticForestEnv.getGroundY(state.player.x, state.player.z) : 0;
     if (Math.abs(state.player.vy) <= 0.01 && state.player.y <= groundY + 0.15) {
       state.player.y = groundY;
     }
     resetHeroPoseState({ resetBones: true });
-    notifyHost('POSTURE_CHANGED', { posture: resolved, stance: resolved });
+    notifyHost('POSTURE_CHANGED', {
+      posture: resolved,
+      stance: resolved,
+      requestedStance: resolved,
+      appliedClipName: state.appliedClipName,
+      poseFallbackUsed: state.poseFallbackUsed,
+    });
   }
   return state.player.posture;
 }
@@ -1972,8 +1985,25 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
     if (/hit_react|gut_punch/.test(lower)) return 'HIT';
     return 'OTHER';
   };
-  const prevGroup = resolvePoseStanceGroup(state.activeAnimName);
   const nextGroup = resolvePoseStanceGroup(clipKey);
+  const clipLower = String(clipKey || '').toLowerCase();
+  const isEmbeddedStandingClip = /^(idle|walking|running|attack|boxing_practice|unsteady_walk|arise)$/.test(clipLower);
+
+  // Hard guard: prevent embedded standing clips (Idle/Walking/Running/Attack) from overwriting active PRONE/CROUCH/HIT_REACT/DEATH
+  if (state.player.isDead && nextGroup !== 'DEATH') {
+    return state.activeAnimName;
+  }
+  if (!state.player.isDead && state.player.hitReactTimer > 0 && isEmbeddedStandingClip && nextGroup !== 'HIT') {
+    return state.activeAnimName;
+  }
+  if (!state.player.isDead && state.player.posture === 'PRONE' && state.player.grenadeTimer <= 0 && state.player.hitReactTimer <= 0 && isEmbeddedStandingClip) {
+    return state.activeAnimName;
+  }
+  if (!state.player.isDead && state.player.posture === 'CROUCH' && state.player.grenadeTimer <= 0 && state.player.hitReactTimer <= 0 && isEmbeddedStandingClip) {
+    return state.activeAnimName;
+  }
+
+  const prevGroup = resolvePoseStanceGroup(state.activeAnimName);
   const enteringNewClip = activeHeroAction && activeHeroAction !== nextAction;
   const switchingOutOfSpecialStance =
     (prevGroup !== 'OTHER' && prevGroup !== nextGroup) ||
@@ -1997,13 +2027,21 @@ function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeSca
 
   nextAction.play();
   if (activeHeroAction && activeHeroAction !== nextAction) {
-    activeHeroAction.crossFadeTo(nextAction, smoothFade, false);
+    if (switchingOutOfSpecialStance) {
+      // Hard cut when switching into/out of PRONE/CROUCH/HIT_REACT/DEATH so embedded clips never ghost-blend
+      activeHeroAction.setEffectiveWeight(0);
+      activeHeroAction.stop();
+      nextAction.fadeIn(Math.min(0.10, smoothFade));
+    } else {
+      activeHeroAction.crossFadeTo(nextAction, smoothFade, false);
+    }
   } else {
     nextAction.fadeIn(smoothFade);
   }
 
   activeHeroAction = nextAction;
   state.activeAnimName = clipKey;
+  state.appliedClipName = clipKey;
   state.activeAnimIndex = heroActionList.findIndex((a) => a.name === clipKey);
   return clipKey;
 }
@@ -2281,6 +2319,8 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   heroRightShoulderBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightShoulder', 'RightShoulder']) : null;
   heroRightArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightArm', 'RightArm', 'RightUpperArm']) : null;
   heroRightForeArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']) : null;
+  heroHeadBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:Head', 'Head', 'head']) : null;
+  heroHipsBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:Hips', 'Hips', 'pelvis']) : null;
   logActiveGlbDiagnosticsOnce(modelLabel, bones, state.heroAnimations);
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
@@ -2852,6 +2892,9 @@ try {
         monster: monsterController ? monsterController.getStatus() : { ...state.monster },
         mysticForest: mysticForestEnv ? mysticForestEnv.getStatus() : null,
         activeAnimation: state.activeAnimName,
+        appliedClipName: state.appliedClipName,
+        requestedStance: state.requestedStance,
+        poseFallbackUsed: state.poseFallbackUsed,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
         spectatorReady: state.spectatorReady,
@@ -2880,6 +2923,9 @@ try {
         failedActionClips: { ...state.failedExternalClips },
         animationMapping: ANIMATION_EVENT_MAP,
         activeAnimation: state.activeAnimName,
+        appliedClipName: state.appliedClipName,
+        requestedStance: state.requestedStance,
+        poseFallbackUsed: state.poseFallbackUsed,
         activeAnimIndex: state.activeAnimIndex,
         proceduralMotion: state.proceduralMotionActive,
         spectatorReady: state.spectatorReady,
@@ -2910,6 +2956,9 @@ try {
         return {
           ...mysticForestEnv.getStatus(),
           activePoseMode: state.activePoseMode,
+          requestedStance: state.requestedStance,
+          appliedClipName: state.appliedClipName,
+          poseFallbackUsed: state.poseFallbackUsed,
         };
       }
       return {
@@ -2918,6 +2967,9 @@ try {
         groundTexLoaded: false,
         skyDomeActive: false,
         activePoseMode: state.activePoseMode,
+        requestedStance: state.requestedStance,
+        appliedClipName: state.appliedClipName,
+        poseFallbackUsed: state.poseFallbackUsed,
         fallbackUsed: true,
       };
     },
@@ -3369,25 +3421,25 @@ try {
         p.emoteTimer <= 0 &&
         p.defendTimer <= 0
       ) {
-        if (isImpaired) {
-          const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
-          if (unsteadyKey) playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
-        } else if (p.posture === 'PRONE') {
+        if (p.posture === 'PRONE') {
           if (mag > 0.04) {
-            const crawlKey = findAnimKeyByKeywords(['crawl_forward', 'crawl', 'prone_idle', 'walking', 'walk']);
+            const crawlKey = findAnimKeyByKeywords(['crawl_forward', 'crawl', 'prone_idle']);
             if (crawlKey) playHeroAnimation(crawlKey, 0.14, false, 1.05);
           } else {
-            const proneKey = findAnimKeyByKeywords(['prone_idle', 'prone', 'idle']);
+            const proneKey = findAnimKeyByKeywords(['prone_idle', 'prone']);
             if (proneKey) playHeroAnimation(proneKey, 0.16, false, 1.0);
           }
         } else if (p.posture === 'CROUCH') {
           if (mag > 0.04) {
-            const aimWalkKey = findAnimKeyByKeywords(['rifle_aim_walk', 'rifle_kneel_aim', 'walking', 'walk']);
+            const aimWalkKey = findAnimKeyByKeywords(['rifle_aim_walk', 'rifle_kneel_aim', 'kneel']);
             if (aimWalkKey) playHeroAnimation(aimWalkKey, 0.14, false, 1.0);
           } else {
-            const kneelKey = findAnimKeyByKeywords(['rifle_kneel_aim', 'kneel', 'idle']);
+            const kneelKey = findAnimKeyByKeywords(['rifle_kneel_aim', 'kneel']);
             if (kneelKey) playHeroAnimation(kneelKey, 0.15, false, 1.0);
           }
+        } else if (isImpaired) {
+          const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
+          if (unsteadyKey) playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
         } else if (mag > 0.6) {
           const runKey = isRifleGroup
             ? findAnimKeyByKeywords(['rifle_run', 'running', 'run', 'sprint', 'jog'])
@@ -3501,29 +3553,88 @@ try {
         weaponSocketRight.rotation.z += (weaponBaseRot.z + weaponSwingZ - weaponSocketRight.rotation.z) * blend;
       }
     } else if (heroMotionGroup) {
-      // Pada rig GLB, JANGAN pernah menumpuk rotasi X/Z manual di atas animasi bone root/hips.
       let hasStanceClip = true;
+      let poseFallbackUsed = false;
+      let targetMotionY = 0;
+      let targetMotionZ = 0;
+      let targetMotionRotX = 0;
+      const requestedStance = p.isDead
+        ? 'DEAD'
+        : (p.hitReactTimer > 0 ? 'HIT_REACT' : p.posture);
+      state.requestedStance = requestedStance;
+
       if (p.isDead) {
         state.activePoseMode = 'DEAD_CLIP';
+        poseFallbackUsed = !heroActions.has('death_kneel_right') && !heroActions.has('Dead');
+      } else if (p.hitReactTimer > 0) {
+        const hasHitClip = heroActions.has('hit_react') && state.activeAnimName === 'hit_react';
+        poseFallbackUsed = !hasHitClip;
+        state.activePoseMode = hasHitClip ? 'GLB_CLIP_HIT_REACT' : 'FALLBACK_HIT_REACT';
+        if (poseFallbackUsed) {
+          const flinchEnv = Math.sin(Math.min(1, p.hitReactTimer / 0.48) * Math.PI);
+          // Mild clamped upright recoil so character never arches upside-down
+          targetMotionRotX = -0.18 * flinchEnv;
+          targetMotionZ = -0.08 * flinchEnv;
+        }
       } else if (p.posture === 'PRONE') {
-        hasStanceClip = mag > 0.04
-          ? heroActions.has('crawl_forward')
-          : heroActions.has('prone_idle');
-        state.activePoseMode = hasStanceClip ? 'GLB_CLIP_PRONE' : 'FALLBACK_LOWERED_PRONE';
+        const activeIsProneClip = state.activeAnimName === 'prone_idle' || state.activeAnimName === 'crawl_forward';
+        hasStanceClip = activeIsProneClip;
+        let torsoStillUpright = false;
+        if (activeIsProneClip && heroHeadBone && heroHipsBone && heroRoot) {
+          heroHeadBone.getWorldPosition(_wpChildPos);
+          heroHipsBone.getWorldPosition(_wpBonePos);
+          // Measure in heroRoot local space (scaled to meters) so heroMotionGroup.rotation.x never causes oscillation
+          heroRoot.worldToLocal(_wpChildPos);
+          heroRoot.worldToLocal(_wpBonePos);
+          const torsoDyMeters = (_wpChildPos.y - _wpBonePos.y) * Math.max(0.001, heroRoot.scale.y);
+          torsoStillUpright = torsoDyMeters > 0.42;
+        }
+        poseFallbackUsed = !activeIsProneClip || torsoStillUpright;
+        if (poseFallbackUsed) {
+          state.activePoseMode = 'FALLBACK_HORIZONTAL_PRONE';
+          targetMotionRotX = Math.PI * 0.47; // lay flat horizontally forward (+Z)
+          targetMotionY = 0.22; // safe clearance above getGroundY(x, z)
+        } else {
+          state.activePoseMode = 'GLB_CLIP_PRONE';
+        }
       } else if (p.posture === 'CROUCH') {
-        hasStanceClip = mag > 0.04
-          ? (heroActions.has('rifle_aim_walk') || heroActions.has('rifle_kneel_aim'))
-          : heroActions.has('rifle_kneel_aim');
-        state.activePoseMode = hasStanceClip ? 'GLB_CLIP_CROUCH' : 'FALLBACK_LOWERED_CROUCH';
+        const activeIsCrouchClip = state.activeAnimName === 'rifle_kneel_aim' || state.activeAnimName === 'rifle_aim_walk';
+        hasStanceClip = activeIsCrouchClip;
+        let hipsStillStanding = false;
+        if (activeIsCrouchClip && heroHipsBone && heroRoot) {
+          heroHipsBone.getWorldPosition(_wpBonePos);
+          heroRoot.worldToLocal(_wpBonePos);
+          const hipsRelYMeters = (_wpBonePos.y * Math.max(0.001, heroRoot.scale.y)) + heroBindFootOffsetY;
+          hipsStillStanding = hipsRelYMeters > 0.80;
+        }
+        poseFallbackUsed = !activeIsCrouchClip || hipsStillStanding;
+        if (poseFallbackUsed) {
+          state.activePoseMode = 'FALLBACK_LOWERED_CROUCH';
+          targetMotionY = -0.26;
+        } else {
+          state.activePoseMode = 'GLB_CLIP_CROUCH';
+        }
       } else {
         state.activePoseMode = 'GLB_CLIP_STAND';
       }
-      const fallbackY = (!p.isDead && !hasStanceClip) ? (p.posture === 'PRONE' ? -0.34 : -0.22) : 0;
-      const pivotLerp = Math.min(1, dt * 12);
+
+      state.appliedClipName = state.activeAnimName;
+      state.poseFallbackUsed = poseFallbackUsed;
+      const diagKey = `${requestedStance}|${state.appliedClipName || 'NONE'}|${poseFallbackUsed}|${state.activePoseMode}`;
+      if (diagKey !== state.lastPoseDiagKey) {
+        state.lastPoseDiagKey = diagKey;
+        console.log(
+          `[DenzThreePOC][PoseDiag] requestedStance=${requestedStance} appliedClipName=${state.appliedClipName || 'NONE'} poseFallbackUsed=${poseFallbackUsed} mode=${state.activePoseMode}`
+        );
+      }
+
+      const pivotLerp = Math.min(1, dt * 14);
       heroMotionGroup.position.x = 0;
-      heroMotionGroup.position.z = 0;
-      heroMotionGroup.position.y += (fallbackY - heroMotionGroup.position.y) * pivotLerp;
-      heroMotionGroup.rotation.set(0, 0, 0);
+      heroMotionGroup.position.z += (targetMotionZ - heroMotionGroup.position.z) * pivotLerp;
+      heroMotionGroup.position.y += (targetMotionY - heroMotionGroup.position.y) * pivotLerp;
+      heroMotionGroup.rotation.x += (targetMotionRotX - heroMotionGroup.rotation.x) * pivotLerp;
+      heroMotionGroup.rotation.y = 0;
+      heroMotionGroup.rotation.z = 0;
     }
     if (mysticForestEnv) {
       mysticForestEnv.setActivePoseMode(state.activePoseMode);
