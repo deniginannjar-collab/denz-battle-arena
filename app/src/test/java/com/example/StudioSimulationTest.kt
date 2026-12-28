@@ -133,9 +133,11 @@ class StudioSimulationTest {
     val expectedGlbs = listOf(
       "monster_claw_swipe.glb",
       "monster_roar.glb",
-      "monster_zombie_walk.glb",
-      "hero_male.glb",
-      "soldier_sf.glb",
+      "Knight.glb",
+      "monsters/zombie-walker.glb",
+      "monsters/stone-golem.glb",
+      "monsters/horned-demon.glb",
+      "monsters/storm-dragon.glb",
     )
 
     expectedGlbs.forEach { fileName ->
@@ -175,7 +177,7 @@ class StudioSimulationTest {
       assertTrue("Removed player animation GLB must not exist: $removed", !existingModels.contains(removed))
     }
 
-    listOf("anim_retarget.js", "grenade_fx.js", "monster_ai.js", "three_poc.js").forEach { jsFile ->
+    listOf("anim_retarget.js", "grenade_fx.js", "monster_ai.js", "r2_asset_loader.js", "three_poc.js").forEach { jsFile ->
       val jsResp = com.example.engine.ArenaWebAssetResolver.resolve(
         context,
         android.net.Uri.parse("https://appassets.androidplatform.net/assets/arena/$jsFile"),
@@ -191,7 +193,8 @@ class StudioSimulationTest {
     assertTrue(!combinedCode.contains("Cosindra", ignoreCase = true))
     assertTrue(!combinedCode.contains(".fbx", ignoreCase = true))
     expectedGlbs.forEach { fileName ->
-      assertTrue("Exact GLB reference missing: $fileName", combinedCode.contains(fileName))
+      val baseName = fileName.substringAfterLast('/')
+      assertTrue("Exact GLB reference missing: $baseName", combinedCode.contains(baseName))
     }
     listOf(
       "triggerReload",
@@ -340,22 +343,28 @@ class StudioSimulationTest {
 
     assertEquals(
       "model/gltf-binary",
-      com.example.engine.ArenaWebAssetResolver.mimeTypeFor("assets/models/hero_male.glb"),
+      com.example.engine.ArenaWebAssetResolver.mimeTypeFor("assets/models/Knight.glb"),
     )
 
-    val heroGlbResp = com.example.engine.ArenaWebAssetResolver.resolve(
+    val knightGlbResp = com.example.engine.ArenaWebAssetResolver.resolve(
       context,
-      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/hero_male.glb"),
+      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/Knight.glb"),
     )
-    assertEquals(200, heroGlbResp?.statusCode)
-    assertEquals("model/gltf-binary", heroGlbResp?.mimeType)
-    val heroBytes = heroGlbResp?.data?.readBytes() ?: ByteArray(0)
-    assertTrue(heroBytes.size > 3_000_000)
+    assertEquals(200, knightGlbResp?.statusCode)
+    assertEquals("model/gltf-binary", knightGlbResp?.mimeType)
+    val knightBytes = knightGlbResp?.data?.readBytes() ?: ByteArray(0)
+    assertTrue(knightBytes.size > 3_000_000)
     // Verify glTF 2.0 binary magic header ('glTF')
-    assertEquals('g'.code.toByte(), heroBytes[0])
-    assertEquals('l'.code.toByte(), heroBytes[1])
-    assertEquals('T'.code.toByte(), heroBytes[2])
-    assertEquals('F'.code.toByte(), heroBytes[3])
+    assertEquals('g'.code.toByte(), knightBytes[0])
+    assertEquals('l'.code.toByte(), knightBytes[1])
+    assertEquals('T'.code.toByte(), knightBytes[2])
+    assertEquals('F'.code.toByte(), knightBytes[3])
+
+    val r2LoaderJs = context.assets.open("arena/r2_asset_loader.js").bufferedReader().use { it.readText() }
+    assertTrue(r2LoaderJs.contains("https://pub-cc1b7da1863b406297c6197b3a601ec6.r2.dev"))
+    assertTrue(r2LoaderJs.contains("prone_forward.glb"))
+    assertTrue(r2LoaderJs.contains("Knight.glb"))
+    assertTrue(r2LoaderJs.contains("navigator.onLine === false"))
 
     val monsterJs = context.assets.open("arena/monster_ai.js").bufferedReader().use { it.readText() }
     assertTrue(monsterJs.contains("buildMonsterActions"))
@@ -961,13 +970,17 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val models = context.assets.list("models")?.toSet() ?: emptySet()
 
+    val knight = com.example.domain.model.ArenaCharacterPreset.KNIGHT
+    assertTrue("KNIGHT must be available", knight.isAvailable)
+    assertTrue("KNIGHT GLB must exist", models.contains(knight.modelFileName))
+
     val soldier = com.example.domain.model.ArenaCharacterPreset.SOLDIER
-    assertTrue("SOLDIER must be available", soldier.isAvailable)
-    assertTrue("SOLDIER GLB must exist", models.contains(soldier.modelFileName))
+    assertTrue("SOLDIER preset must remain available", soldier.isAvailable)
+    assertEquals("soldier_sf.glb", soldier.modelFileName)
 
     val explorer = com.example.domain.model.ArenaCharacterPreset.EXPLORER
-    assertTrue("EXPLORER must be available", explorer.isAvailable)
-    assertTrue("EXPLORER GLB must exist", models.contains(explorer.modelFileName))
+    assertTrue("EXPLORER preset must remain available", explorer.isAvailable)
+    assertEquals("hero_male.glb", explorer.modelFileName)
 
     listOf(
       com.example.domain.model.ArenaCharacterPreset.SCOUT,
@@ -993,6 +1006,7 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue(previewJs.contains("capturePortraitThumbnail"))
     assertTrue(previewJs.contains("THUMBNAIL"))
     assertTrue(previewJs.contains("triggerCelebration"))
+    assertTrue(previewJs.contains("loadRemoteCharacterGlbWithFallback"))
     assertTrue(previewJs.contains("gltf.animations = [];"))
     assertTrue(!previewJs.contains("ensureAvaturnClapClip"))
   }

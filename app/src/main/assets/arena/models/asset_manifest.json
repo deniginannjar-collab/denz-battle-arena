@@ -4,6 +4,18 @@
   "gameTitle": "DENZ BATTLE ARENA",
   "biome": "Mystic Forest",
   "engine": "Three.js 0.167.1 + GLTFLoader",
+  "r2BaseUrl": "https://pub-cc1b7da1863b406297c6197b3a601ec6.r2.dev",
+  "remoteAssets": [
+    {
+      "id": "prone_forward",
+      "fileName": "prone_forward.glb",
+      "role": "character_remote",
+      "category": "non_monster",
+      "fallbackLocalFile": "Knight.glb",
+      "stripAnimations": false,
+      "note": "Dimuat via GLTFLoader dari ${r2BaseUrl}/prone_forward.glb; fallback otomatis ke models/Knight.glb jika network/CORS/404/offline."
+    }
+  ],
   "statusLegend": ["belum_tersedia", "tersedia", "perlu_verifikasi"],
   "categories": {
     "characters": [

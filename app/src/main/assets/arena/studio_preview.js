@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  DEFAULT_R2_BASE_URL,
+  isRemoteCharacterAsset,
+  isCharacterWithEmbeddedMixer,
+  loadRemoteCharacterGlbWithFallback,
+  resolveR2Config,
+} from './r2_asset_loader.js';
 
 const rootEl = document.getElementById('previewRoot');
 const ASSETS_BASE_URL = 'https://appassets.androidplatform.net/assets/';
@@ -39,6 +46,12 @@ const state = {
   recoilAmount: 0,
   recoilPosZ: 0,
   recoilPitchX: 0,
+  r2BaseUrl: DEFAULT_R2_BASE_URL,
+  remoteSource: 'LOCAL',
+  remoteFallbackUsed: false,
+  remoteFallbackReason: null,
+  remoteStatusText: '',
+  activePoseMode: 'STATIC',
 };
 
 const modelCache = new Map();
@@ -867,20 +880,75 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
   }
 
   let resolvedFile = modelFile;
-  let buf = await fetchGlbBuffer(modelFile);
-  if (!buf && fallbackFile) {
-    resolvedFile = fallbackFile;
-    buf = await fetchGlbBuffer(fallbackFile);
-  }
-  if (reqId !== state.loadRequestId) return;
-  if (!buf) {
-    state.ready = false;
-    notifyHost('ERROR', { message: `Model tidak ditemukan: ${modelFile}` });
-    return;
+  let gltf = null;
+  let remoteMeta = {
+    source: 'LOCAL',
+    fallbackUsed: false,
+    reason: null,
+    r2BaseUrl: state.r2BaseUrl,
+  };
+
+  if (isRemoteCharacterAsset(modelFile)) {
+    try {
+      const result = await loadRemoteCharacterGlbWithFallback(loader, modelFile, {
+        onStatus: (evt) => {
+          state.remoteStatusText = evt.message || '';
+          if (evt.r2BaseUrl) state.r2BaseUrl = evt.r2BaseUrl;
+          notifyHost('R2_STATUS', evt);
+        },
+      });
+      if (reqId !== state.loadRequestId) {
+        if (result && result.gltf && result.gltf.scene) disposeTempObject3D(result.gltf.scene);
+        return;
+      }
+      gltf = result.gltf;
+      resolvedFile = result.resolvedFile;
+      remoteMeta = {
+        source: result.source,
+        fallbackUsed: result.fallbackUsed,
+        reason: result.reason,
+        r2BaseUrl: result.r2BaseUrl || state.r2BaseUrl,
+      };
+    } catch (err) {
+      if (reqId !== state.loadRequestId) return;
+      state.ready = false;
+      state.remoteSource = 'ERROR';
+      state.remoteFallbackUsed = true;
+      state.remoteFallbackReason = err && err.message ? err.message : String(err);
+      notifyHost('ERROR', { message: `Gagal memuat remote/fallback (${modelFile}): ${state.remoteFallbackReason}` });
+      return;
+    }
+  } else {
+    let buf = await fetchGlbBuffer(modelFile);
+    if (!buf && fallbackFile) {
+      resolvedFile = fallbackFile;
+      buf = await fetchGlbBuffer(fallbackFile);
+    }
+    if (reqId !== state.loadRequestId) return;
+    if (!buf) {
+      state.ready = false;
+      notifyHost('ERROR', { message: `Model tidak ditemukan: ${modelFile}` });
+      return;
+    }
+    try {
+      gltf = await parseGlb(buf);
+    } catch (err) {
+      if (reqId !== state.loadRequestId) return;
+      if (fallbackFile && fallbackFile !== modelFile) {
+        return loadCharacter(fallbackFile, null, preferredClip, accentHex, celebrateNow);
+      }
+      state.ready = false;
+      notifyHost('ERROR', { message: err && err.message ? err.message : String(err) });
+      return;
+    }
   }
 
+  state.remoteSource = remoteMeta.source;
+  state.remoteFallbackUsed = remoteMeta.fallbackUsed;
+  state.remoteFallbackReason = remoteMeta.reason;
+  state.r2BaseUrl = remoteMeta.r2BaseUrl;
+
   try {
-    const gltf = await parseGlb(buf);
     if (reqId !== state.loadRequestId) return;
 
     clearCurrentModel();
@@ -912,17 +980,18 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
     state.isAvaturnRig = detectAvaturnRig(model);
     attachWeaponSocketToModel(model);
 
+    const hasCharacterMixer = isKayKitModelFile(resolvedFile) || isCharacterWithEmbeddedMixer(resolvedFile);
     const isKayKit = isKayKitModelFile(resolvedFile);
     let readyClipsMeta = [];
     let kaykitClipStatus = 'STRIPPED_NON_KAYKIT';
-    if (isKayKit) {
+    if (hasCharacterMixer) {
       const embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : [];
       kaykitClips = embeddedClips;
       readyClipsMeta = embeddedClips.map((a) => ({
         name: a.name || '(unnamed)',
         duration: Number((Number.isFinite(a.duration) ? a.duration : 0).toFixed(4)),
       }));
-      console.log('[DenzStudioPreview][KayKitClips]', JSON.stringify(readyClipsMeta));
+      console.log(`[DenzStudioPreview][CharacterClips] model=${resolvedFile} source=${state.remoteSource}`, JSON.stringify(readyClipsMeta));
 
       if (embeddedClips.length > 0) {
         const startClip = selectKayKitIdleClip(embeddedClips);
@@ -932,10 +1001,12 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
         kaykitActiveAction.play();
         state.activeClipName = startClip ? (startClip.name || '(unnamed)') : null;
         kaykitClipStatus = `PLAYING:${state.activeClipName}`;
+        state.activePoseMode = isKayKit ? 'KAYKIT_IDLE' : 'REMOTE_CHAR_IDLE';
       } else {
         state.activeClipName = null;
         kaykitClipStatus = 'NO_EMBEDDED_CLIPS';
-        console.warn(`[DenzStudioPreview][KayKitClips] Tidak ada klip animasi yang tertanam di ${resolvedFile} (animations.length === 0).`);
+        state.activePoseMode = 'STATIC';
+        console.warn(`[DenzStudioPreview][CharacterClips] Tidak ada klip animasi yang tertanam di ${resolvedFile} (animations.length === 0).`);
       }
       state.weaponClipCount = embeddedClips.length;
     } else {
@@ -944,15 +1015,22 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
       playerAnimations.length = 0;
       state.activeClipName = null;
       state.weaponClipCount = 0;
+      state.activePoseMode = 'STATIC';
     }
     state.ready = true;
     notifyHost('READY', {
       model: resolvedFile,
       animations: readyClipsMeta,
       activeClip: state.activeClipName,
+      poseMode: state.activePoseMode,
       isKayKit,
       kaykitClipCount: readyClipsMeta.length,
       kaykitClipStatus,
+      remoteSource: state.remoteSource,
+      fallbackUsed: state.remoteFallbackUsed,
+      fallbackReason: state.remoteFallbackReason,
+      r2BaseUrl: state.r2BaseUrl,
+      remoteStatusText: state.remoteStatusText,
       isAvaturnRig: state.isAvaturnRig,
       weaponSocketMode: state.weaponSocketMode,
       weaponAttached: state.weaponAttached,
@@ -1040,19 +1118,39 @@ try {
     new ResizeObserver(resize).observe(rootEl);
   }
 
+  resolveR2Config().then((cfg) => {
+    if (cfg && cfg.r2BaseUrl) state.r2BaseUrl = cfg.r2BaseUrl;
+  });
+
   window.DenzStudioPreview = {
     loadCharacter,
+    loadRemoteCharacter: (fileName = 'prone_forward.glb', accentHex = '#2DE39D') =>
+      loadCharacter(fileName, 'Knight.glb', null, accentHex, false),
     setWeapon,
     triggerFire,
     triggerCelebration,
     renderWeaponThumbnails,
     resize,
+    getR2Status() {
+      return {
+        r2BaseUrl: state.r2BaseUrl,
+        remoteSource: state.remoteSource,
+        fallbackUsed: state.remoteFallbackUsed,
+        fallbackReason: state.remoteFallbackReason,
+        remoteStatusText: state.remoteStatusText,
+        poseMode: state.activePoseMode,
+      };
+    },
     getStatus() {
       return {
         ready: state.ready,
         model: state.modelFile,
         activeClip: state.activeClipName,
+        poseMode: state.activePoseMode,
         celebrating: state.celebrating,
+        remoteSource: state.remoteSource,
+        fallbackUsed: state.remoteFallbackUsed,
+        r2BaseUrl: state.r2BaseUrl,
         weaponType: state.activeWeaponType,
         weaponSource: state.activeWeaponSource,
         weaponSocketMode: state.weaponSocketMode,

@@ -133,6 +133,7 @@ fun StudioCharacterPreviewStage(
   var web3DFailed by remember { mutableStateOf(false) }
   var didShowInitialLegacy by remember { mutableStateOf(false) }
   var web3DClipInfoText by remember { mutableStateOf<String?>(null) }
+  var web3DR2BadgeText by remember { mutableStateOf<String?>(null) }
 
   val is3DActiveForPreset = !web3DFailed && web3DReadyModel != null
   val imageFallbackAlpha by animateFloatAsState(
@@ -368,6 +369,24 @@ fun StudioCharacterPreviewStage(
                   post {
                     val json = runCatching { JSONObject(payloadJson) }.getOrNull()
                     when (eventType) {
+                      "R2_STATUS" -> {
+                        val phase = json?.optString("phase").orEmpty()
+                        val msg = json?.optString("message").orEmpty()
+                        val source = json?.optString("source").orEmpty()
+                        val fallbackUsed = json?.optBoolean("fallbackUsed", false) == true
+                        val reason = json?.optString("reason").orEmpty()
+                        web3DR2BadgeText =
+                          when (phase) {
+                            "LOADING_REMOTE" -> "R2 LOADING…"
+                            "REMOTE_READY" -> "R2 OK"
+                            "FALLBACK_LOCAL" -> "FALLBACK Knight"
+                            else -> msg.take(28).ifBlank { null }
+                          }
+                        android.util.Log.d(
+                          "DenzStudioPreview",
+                          "R2_STATUS phase=$phase source=$source fallbackUsed=$fallbackUsed reason=$reason msg=$msg"
+                        )
+                      }
                       "READY" -> {
                         web3DFailed = false
                         val readyModel = json?.optString("model").orEmpty().ifBlank { latestPreset.modelFileName }
@@ -375,9 +394,18 @@ fun StudioCharacterPreviewStage(
                         val kaykitClipCount = json?.optInt("kaykitClipCount", 0) ?: 0
                         val activeClip = json?.optString("activeClip").orEmpty()
                         val kaykitStatus = json?.optString("kaykitClipStatus").orEmpty()
+                        val poseMode = json?.optString("poseMode").orEmpty()
+                        val remoteSource = json?.optString("remoteSource").orEmpty()
+                        val fallbackUsed = json?.optBoolean("fallbackUsed", false) == true
                         web3DReadyModel = readyModel
+                        web3DR2BadgeText =
+                          when {
+                            remoteSource == "R2_REMOTE" -> "R2 • ${poseMode.ifBlank { "REMOTE_CHAR_IDLE" }}"
+                            fallbackUsed -> "FALLBACK • ${poseMode.ifBlank { "KAYKIT_IDLE" }}"
+                            else -> null
+                          }
                         web3DClipInfoText =
-                          if (isKayKit) {
+                          if (isKayKit || kaykitClipCount > 0 || remoteSource == "R2_REMOTE") {
                             if (kaykitClipCount > 0) {
                               "$kaykitClipCount klip • ${activeClip.ifBlank { "aktif" }}"
                             } else {
@@ -388,7 +416,7 @@ fun StudioCharacterPreviewStage(
                           }
                         android.util.Log.d(
                           "DenzStudioPreview",
-                          "READY model=$readyModel isKayKit=$isKayKit kaykitClipCount=$kaykitClipCount activeClip=$activeClip kaykitStatus=$kaykitStatus weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} socketMode=${json?.optString("weaponSocketMode", "NONE")}"
+                          "READY model=$readyModel poseMode=$poseMode remoteSource=$remoteSource fallbackUsed=$fallbackUsed isKayKit=$isKayKit kaykitClipCount=$kaykitClipCount activeClip=$activeClip kaykitStatus=$kaykitStatus weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} socketMode=${json?.optString("weaponSocketMode", "NONE")}"
                         )
                         // Immediately flush currently selected weapon (handles Rifle/Pistol already selected at launch)
                         dispatchWeaponEquip(this@apply, latestActiveWeapon)
@@ -497,6 +525,35 @@ fun StudioCharacterPreviewStage(
       }
     }
 
+    // Compact trigger pill to load remote R2 prone_forward.glb on demand (falls back to Knight.glb offline)
+    if (!isPreviewMode && webPageLoaded && !web3DFailed) {
+      Surface(
+        onClick = {
+          web3DR2BadgeText = "R2 LOADING…"
+          val js = "window.DenzStudioPreview && window.DenzStudioPreview.loadRemoteCharacter && window.DenzStudioPreview.loadRemoteCharacter('prone_forward.glb', ${JSONObject.quote(preset.accentHex)})"
+          webViewRef?.evaluateJavascript(js, null)
+        },
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xB8091612),
+        border = BorderStroke(0.75.dp, accentColor.copy(alpha = 0.65f)),
+        modifier =
+          Modifier.align(Alignment.TopEnd)
+            .padding(top = 6.dp, end = 6.dp)
+            .testTag("studio_preview_r2_button"),
+      ) {
+        Text(
+          text = web3DR2BadgeText ?: "R2: prone_forward",
+          fontFamily = SpaceGroteskFontFamily,
+          fontSize = 8.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+      }
+    }
+
     // Tiny subtle mode indicator showing active character & mapped GLB source
     Surface(
       shape = RoundedCornerShape(999.dp),
@@ -511,8 +568,9 @@ fun StudioCharacterPreviewStage(
       Text(
         text =
           if (is3DActiveForPreset) {
+            val r2Suffix = web3DR2BadgeText?.let { " • $it" }.orEmpty()
             val clipSuffix = web3DClipInfoText?.let { " • $it" }.orEmpty()
-            "${preset.label.uppercase()} • 3D$clipSuffix"
+            "${preset.label.uppercase()} • 3D$r2Suffix$clipSuffix"
           } else {
             preset.label.uppercase()
           },

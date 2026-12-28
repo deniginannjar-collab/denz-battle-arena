@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createGrenadeSystem } from './grenade_fx.js';
 import { createMonsterController, MONSTER_MODEL_FILES, MONSTER_ANIM_STATES } from './monster_ai.js';
 import { createMysticForestEnvironment } from './mystic_forest_placer.js';
+import {
+  DEFAULT_R2_BASE_URL,
+  isRemoteCharacterAsset,
+  isCharacterWithEmbeddedMixer,
+  loadRemoteCharacterGlbWithFallback,
+  resolveR2Config,
+} from './r2_asset_loader.js';
 
 const rootEl = document.getElementById('threeRoot');
 const loadingOverlay = document.getElementById('loadingOverlay');
@@ -320,7 +327,12 @@ const state = {
   loadedExternalClips: {},
   failedExternalClips: {},
   monster: { x: 4.5, z: -3.5, hp: 180, hitFlash: 0, alive: true, aiState: 'PATROL' },
-  bossActive: false
+  bossActive: false,
+  r2BaseUrl: DEFAULT_R2_BASE_URL,
+  remoteSource: 'LOCAL',
+  remoteFallbackUsed: false,
+  remoteFallbackReason: null,
+  remoteStatusText: '',
 };
 
 // Strictly monster-only animation event mapping (player/soldier/hero/avatar animations removed).
@@ -1927,14 +1939,16 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
 
   const isKayKit = isKayKitModel(activeHeroModelFile) || isKayKitModel(modelLabel);
-  if (isKayKit) {
+  const useCharacterMixer = isKayKit || isCharacterWithEmbeddedMixer(activeHeroModelFile) || isCharacterWithEmbeddedMixer(modelLabel);
+  if (useCharacterMixer) {
     const embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : [];
     kaykitClips = embeddedClips;
     const clipSummary = embeddedClips.map((a) => ({
       name: a.name || '(unnamed)',
       duration: Number((Number.isFinite(a.duration) ? a.duration : 0).toFixed(4)),
     }));
-    console.log('[DenzThreePOC][KayKitClips]', JSON.stringify(clipSummary));
+    const tag = isKayKit ? 'KayKitClips' : 'RemoteCharacterClips';
+    console.log(`[DenzThreePOC][${tag}] model=${modelLabel} source=${state.remoteSource}`, JSON.stringify(clipSummary));
     heroAnimations.length = 0;
     state.heroAnimations = clipSummary;
     state.loadedExternalClips = {};
@@ -1950,17 +1964,17 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
       kaykitActiveAction.play();
       state.activeAnimName = startClip ? (startClip.name || '(unnamed)') : null;
       state.appliedClipName = state.activeAnimName;
-      state.activePoseMode = 'KAYKIT_IDLE';
+      state.activePoseMode = isKayKit ? 'KAYKIT_IDLE' : 'REMOTE_CHAR_IDLE';
       notifyHost('DIAG', {
-        message: `KayKit ${modelLabel}.glb: ${embeddedClips.length} klip tertanam, memutar "${state.activeAnimName}"`,
+        message: `${modelLabel}: ${embeddedClips.length} klip tertanam (${state.remoteSource}), memutar "${state.activeAnimName}"`,
         error: false,
       });
     } else {
       state.activeAnimName = null;
       state.appliedClipName = null;
       state.activePoseMode = 'STATIC';
-      const noClipMsg = `KayKit ${modelLabel}.glb tidak memiliki klip animasi tertanam (animations.length === 0).`;
-      console.warn('[DenzThreePOC][KayKitClips]', noClipMsg);
+      const noClipMsg = `${modelLabel} tidak memiliki klip animasi tertanam (animations.length === 0).`;
+      console.warn(`[DenzThreePOC][${tag}]`, noClipMsg);
       notifyHost('DIAG', { message: noClipMsg, error: false });
     }
   } else {
@@ -2249,18 +2263,94 @@ try {
     );
   }
 
+  async function loadRemoteHeroWithFallback(fileName = 'prone_forward.glb', swapToken = heroSwapRequestId) {
+    pendingHeroModelFile = String(fileName || 'prone_forward.glb').toLowerCase();
+    try {
+      const result = await loadRemoteCharacterGlbWithFallback(loader, fileName, {
+        onStatus: (evt) => {
+          state.remoteStatusText = evt.message || '';
+          if (evt.r2BaseUrl) state.r2BaseUrl = evt.r2BaseUrl;
+          if (statusPill && evt.message) {
+            statusPill.textContent = `THREE.JS POC • ${evt.message}`;
+          }
+          notifyHost('DIAG', {
+            message: evt.message || '',
+            error: false,
+            scope: 'R2_REMOTE',
+            source: evt.source || 'R2_REMOTE',
+            fallbackUsed: Boolean(evt.fallbackUsed),
+          });
+        },
+      });
+      if (swapToken !== heroSwapRequestId) {
+        if (result && result.gltf && result.gltf.scene) disposeObject3D(result.gltf.scene);
+        return false;
+      }
+      state.remoteSource = result.source;
+      state.remoteFallbackUsed = result.fallbackUsed;
+      state.remoteFallbackReason = result.reason;
+      state.r2BaseUrl = result.r2BaseUrl || state.r2BaseUrl;
+
+      const label = result.resolvedFile.replace(/\.glb$/i, '');
+      const role = result.fallbackUsed ? 'FALLBACK_KNIGHT_LOCAL' : 'REMOTE_R2_CHARACTER';
+      mountLoadedHeroGlb(
+        result.gltf,
+        result.sourceUrl,
+        result.byteLength || 0,
+        result.loadMs || 0,
+        label,
+        role
+      );
+      if (statusPill) {
+        const srcTag = result.fallbackUsed ? `FALLBACK ${result.resolvedFile}` : `R2 ${result.resolvedFile}`;
+        statusPill.textContent = `THREE.JS POC • ${srcTag} • ${state.activePoseMode}`;
+      }
+      return true;
+    } catch (err) {
+      if (swapToken !== heroSwapRequestId) return false;
+      pendingHeroModelFile = '';
+      const msg = err && err.message ? err.message : String(err);
+      state.remoteSource = 'ERROR';
+      state.remoteFallbackUsed = true;
+      state.remoteFallbackReason = msg;
+      state.remoteStatusText = `R2 gagal & fallback Knight gagal: ${msg}`;
+      console.warn('[DenzThreePOC][R2]', state.remoteStatusText);
+      notifyHost('DIAG', { message: state.remoteStatusText, error: true, scope: 'R2_REMOTE' });
+      return false;
+    }
+  }
+
+  resolveR2Config().then((cfg) => {
+    if (cfg && cfg.r2BaseUrl) state.r2BaseUrl = cfg.r2BaseUrl;
+  });
+
   (async () => {
     const startTs = performance.now();
-    const found = await fetchFirstAvailableHeroGlb();
-    if (!found) {
-      state.heroStatus = 'MISSING_FILE';
-      notifyHost('DIAG', {
-        message: 'soldier_sf.glb & hero_male.glb belum ada di app/src/main/assets/models/',
-        error: false,
-      });
+    // 1. Keep local legacy heroes if present
+    const localPrimary = await fetchFirstAvailableBuffer(HERO_PRIMARY_CANDIDATES, 'soldier_sf');
+    if (localPrimary) {
+      parseHeroCandidate({ ...localPrimary, modelLabel: 'soldier_sf', role: 'PRIMARY_SOLDIER_SF' }, startTs);
       return;
     }
-    parseHeroCandidate(found, startTs);
+    const localFallback = await fetchFirstAvailableBuffer(HERO_FALLBACK_CANDIDATES, 'hero_male_fallback');
+    if (localFallback) {
+      parseHeroCandidate({ ...localFallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE' }, startTs);
+      return;
+    }
+    // 2. Try remote R2 prone_forward.glb via GLTFLoader (auto-fallback to local Knight.glb)
+    const remoteOk = await loadRemoteHeroWithFallback('prone_forward.glb', heroSwapRequestId);
+    if (remoteOk) return;
+    // 3. Final direct fallback probe
+    const knightOnly = await fetchFirstAvailableBuffer([`${MODELS_BASE_URL}Knight.glb`], 'knight_kaykit_fallback');
+    if (knightOnly) {
+      parseHeroCandidate({ ...knightOnly, modelLabel: 'Knight', role: 'KAYKIT_KNIGHT' }, startTs);
+      return;
+    }
+    state.heroStatus = 'MISSING_FILE';
+    notifyHost('DIAG', {
+      message: 'Remote R2 prone_forward.glb & fallback lokal Knight.glb tidak tersedia.',
+      error: false,
+    });
   })();
 
   let activePointer = null;
@@ -2570,6 +2660,13 @@ try {
         return;
       }
 
+      if (isRemoteCharacterAsset(primaryFile)) {
+        const mySwapToken = ++heroSwapRequestId;
+        state.loadedExternalClips = {};
+        loadRemoteHeroWithFallback(primaryFile, mySwapToken);
+        return;
+      }
+
       const fallbackFile = sanitizeHeroGlbFileName(fallbackModelFileName);
       const candidates = [];
       const seen = new Set();
@@ -2605,6 +2702,20 @@ try {
           startTs
         );
       });
+    },
+    loadRemoteCharacter(fileName = 'prone_forward.glb') {
+      const mySwapToken = ++heroSwapRequestId;
+      state.loadedExternalClips = {};
+      return loadRemoteHeroWithFallback(fileName, mySwapToken);
+    },
+    getR2Status() {
+      return {
+        r2BaseUrl: state.r2BaseUrl,
+        remoteSource: state.remoteSource,
+        fallbackUsed: state.remoteFallbackUsed,
+        fallbackReason: state.remoteFallbackReason,
+        remoteStatusText: state.remoteStatusText,
+      };
     },
     setRemotePlayers() {},
     triggerJump() {
@@ -2856,7 +2967,9 @@ try {
     if (kaykitMixer) {
       kaykitMixer.update(dt);
       state.poseFallbackUsed = false;
-      state.activePoseMode = 'KAYKIT_IDLE';
+      if (state.activePoseMode !== 'REMOTE_CHAR_IDLE' && state.activePoseMode !== 'KAYKIT_IDLE') {
+        state.activePoseMode = 'KAYKIT_IDLE';
+      }
     } else {
       state.activeAnimName = null;
       state.appliedClipName = null;
@@ -2899,6 +3012,12 @@ try {
       weaponSocketRight.position.copy(weaponBasePos);
       weaponSocketRight.rotation.copy(weaponBaseRot);
     }
+    const isFirearmReady = Boolean(
+      state.weaponVisible &&
+      state.weaponType &&
+      state.weaponType !== 'none' &&
+      state.weaponType !== 'melee'
+    );
     if (weaponPivot) {
       if (
         isFirearmReady &&
