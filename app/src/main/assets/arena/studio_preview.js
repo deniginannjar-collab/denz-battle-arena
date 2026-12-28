@@ -59,9 +59,41 @@ let activeRightForeArmBone = null;
 let activeRightArmBaseQuat = null;
 let activeRightForeArmBaseQuat = null;
 const playerAnimations = [];
+let kaykitMixer = null;
+let kaykitActiveAction = null;
+let kaykitClips = [];
 let pedestalRing = null;
 let dragPointer = null;
 const loader = new GLTFLoader();
+
+function isKayKitModelFile(fileName) {
+  return /^knight\.glb$/i.test(String(fileName || '').trim().split('/').pop());
+}
+
+function selectKayKitIdleClip(clips) {
+  if (!Array.isArray(clips) || clips.length === 0) return null;
+  const nonEmpty = clips.filter((c) => c && c.duration > 0.001);
+  return (
+    nonEmpty.find((c) => /^idle$/i.test(String(c.name || '').trim())) ||
+    nonEmpty.find((c) => /idle|stand/i.test(String(c.name || ''))) ||
+    nonEmpty.find((c) => /walk|run/i.test(String(c.name || ''))) ||
+    nonEmpty[0] ||
+    clips[0] ||
+    null
+  );
+}
+
+function disposeKayKitMixer() {
+  if (kaykitMixer) {
+    kaykitMixer.stopAllAction();
+    if (activeModel) {
+      kaykitMixer.uncacheRoot(activeModel);
+    }
+    kaykitMixer = null;
+  }
+  kaykitActiveAction = null;
+  kaykitClips = [];
+}
 
 function resize() {
   if (!renderer || !camera || !rootEl) return;
@@ -138,6 +170,7 @@ function clearWeaponSocket() {
 
 function clearCurrentModel() {
   clearWeaponSocket();
+  disposeKayKitMixer();
   playerAnimations.length = 0;
   if (activeModel && stageGroup) {
     stageGroup.remove(activeModel);
@@ -879,20 +912,52 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
     state.isAvaturnRig = detectAvaturnRig(model);
     attachWeaponSocketToModel(model);
 
-    // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
-    gltf.animations = [];
-    playerAnimations.length = 0;
-    state.activeClipName = null;
-    state.weaponClipCount = 0;
+    const isKayKit = isKayKitModelFile(resolvedFile);
+    let readyClipsMeta = [];
+    let kaykitClipStatus = 'STRIPPED_NON_KAYKIT';
+    if (isKayKit) {
+      const embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : [];
+      kaykitClips = embeddedClips;
+      readyClipsMeta = embeddedClips.map((a) => ({
+        name: a.name || '(unnamed)',
+        duration: Number((Number.isFinite(a.duration) ? a.duration : 0).toFixed(4)),
+      }));
+      console.log('[DenzStudioPreview][KayKitClips]', JSON.stringify(readyClipsMeta));
+
+      if (embeddedClips.length > 0) {
+        const startClip = selectKayKitIdleClip(embeddedClips);
+        kaykitMixer = new THREE.AnimationMixer(model);
+        kaykitActiveAction = kaykitMixer.clipAction(startClip);
+        kaykitActiveAction.setLoop(THREE.LoopRepeat, Infinity);
+        kaykitActiveAction.play();
+        state.activeClipName = startClip ? (startClip.name || '(unnamed)') : null;
+        kaykitClipStatus = `PLAYING:${state.activeClipName}`;
+      } else {
+        state.activeClipName = null;
+        kaykitClipStatus = 'NO_EMBEDDED_CLIPS';
+        console.warn(`[DenzStudioPreview][KayKitClips] Tidak ada klip animasi yang tertanam di ${resolvedFile} (animations.length === 0).`);
+      }
+      state.weaponClipCount = embeddedClips.length;
+    } else {
+      // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
+      gltf.animations = [];
+      playerAnimations.length = 0;
+      state.activeClipName = null;
+      state.weaponClipCount = 0;
+    }
     state.ready = true;
     notifyHost('READY', {
       model: resolvedFile,
-      animations: [],
+      animations: readyClipsMeta,
+      activeClip: state.activeClipName,
+      isKayKit,
+      kaykitClipCount: readyClipsMeta.length,
+      kaykitClipStatus,
       isAvaturnRig: state.isAvaturnRig,
       weaponSocketMode: state.weaponSocketMode,
       weaponAttached: state.weaponAttached,
       boneFoundName: state.boneFoundName,
-      weaponClipCount: 0,
+      weaponClipCount: state.weaponClipCount,
     });
 
     // Capture the static portrait thumbnail
@@ -1009,7 +1074,10 @@ try {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
 
-    // Static character presentation (no mixer, no idle sway, no bounce/hop, no bone aim animation)
+    // Update KayKit AnimationMixer separately (legacy characters stay static)
+    if (kaykitMixer) {
+      kaykitMixer.update(dt);
+    }
     state.currentYawOffset += (state.targetYawOffset - state.currentYawOffset) * Math.min(1, dt * 8);
     if (stageGroup) {
       stageGroup.rotation.y = state.currentYawOffset;

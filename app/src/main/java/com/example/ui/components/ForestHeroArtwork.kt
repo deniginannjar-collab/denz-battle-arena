@@ -120,6 +120,7 @@ fun characterAccentColor(preset: com.example.domain.model.ArenaCharacterPreset):
   when (preset) {
     com.example.domain.model.ArenaCharacterPreset.SOLDIER -> DenzEmerald
     com.example.domain.model.ArenaCharacterPreset.EXPLORER -> DenzGold
+    com.example.domain.model.ArenaCharacterPreset.KNIGHT -> Color(0xFF60A5FA)
     com.example.domain.model.ArenaCharacterPreset.SCOUT -> Color(0xFF38BDF8)
     com.example.domain.model.ArenaCharacterPreset.MEDIC -> Color(0xFFF472B6)
   }
@@ -136,6 +137,17 @@ fun characterPortraitColorFilter(
             1.10f, 0.08f, 0.0f, 0f, 12f,
             0.04f, 0.98f, 0.0f, 0f, 4f,
             0.0f, 0.0f, 0.80f, 0f, -8f,
+            0f, 0f, 0f, 1f, 0f,
+          )
+        )
+      )
+    com.example.domain.model.ArenaCharacterPreset.KNIGHT ->
+      androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+        androidx.compose.ui.graphics.ColorMatrix(
+          floatArrayOf(
+            0.88f, 0.04f, 0.12f, 0f, 2f,
+            0.04f, 0.96f, 0.10f, 0f, 6f,
+            0.06f, 0.12f, 1.16f, 0f, 14f,
             0f, 0f, 0f, 1f, 0f,
           )
         )

@@ -373,7 +373,39 @@ let playerGroup = null;
 let heroMotionGroup = null;
 let heroRoot = null;
 const heroAnimations = [];
+let kaykitMixer = null;
+let kaykitActiveAction = null;
+let kaykitClips = [];
 let weaponSocketRight = null;
+
+function isKayKitModel(nameOrFile) {
+  return /^knight(\.glb)?$/i.test(String(nameOrFile || '').trim().split('/').pop());
+}
+
+function selectKayKitIdleClip(clips) {
+  if (!Array.isArray(clips) || clips.length === 0) return null;
+  const nonEmpty = clips.filter((c) => c && c.duration > 0.001);
+  return (
+    nonEmpty.find((c) => /^idle$/i.test(String(c.name || '').trim())) ||
+    nonEmpty.find((c) => /idle|stand/i.test(String(c.name || ''))) ||
+    nonEmpty.find((c) => /walk|run/i.test(String(c.name || ''))) ||
+    nonEmpty[0] ||
+    clips[0] ||
+    null
+  );
+}
+
+function disposeKayKitMixer() {
+  if (kaykitMixer) {
+    kaykitMixer.stopAllAction();
+    if (heroRoot) {
+      kaykitMixer.uncacheRoot(heroRoot);
+    }
+    kaykitMixer = null;
+  }
+  kaykitActiveAction = null;
+  kaykitClips = [];
+}
 let weaponPivot = null;
 let weaponGlbLoader = null;
 let activeGlbWeaponGroup = null;
@@ -1764,6 +1796,10 @@ async function fetchFirstAvailableHeroGlb() {
   if (fallback) {
     return { ...fallback, modelLabel: 'hero_male', role: 'FALLBACK_HERO_MALE' };
   }
+  const knightFallback = await fetchFirstAvailableBuffer([`${MODELS_BASE_URL}Knight.glb`], 'knight_kaykit_fallback');
+  if (knightFallback) {
+    return { ...knightFallback, modelLabel: 'Knight', role: 'KAYKIT_KNIGHT' };
+  }
   return null;
 }
 
@@ -1792,6 +1828,7 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   weaponMuzzleFlashes.length = 0;
   weaponPivot = null;
   weaponSocketRight = null;
+  disposeKayKitMixer();
   if (heroMotionGroup) {
     disposeObject3D(heroMotionGroup);
     heroMotionGroup = null;
@@ -1801,7 +1838,9 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   playerGroup.add(heroMotionGroup);
 
   heroRoot = gltf.scene;
-  heroRoot.name = modelLabel === 'soldier_sf' ? 'SoldierSFAvatarRoot' : 'HeroMaleAvaturnRoot';
+  heroRoot.name = modelLabel === 'soldier_sf'
+    ? 'SoldierSFAvatarRoot'
+    : (isKayKitModel(modelLabel) ? 'KayKitKnightRoot' : 'HeroMaleAvaturnRoot');
   activeHeroModelFile = extractModelFileName(sourceUrl) || `${modelLabel}.glb`.toLowerCase();
   if (pendingHeroModelFile && activeHeroModelFile === pendingHeroModelFile.toLowerCase()) {
     pendingHeroModelFile = '';
@@ -1887,16 +1926,55 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   );
   console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
 
-  // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
-  gltf.animations = [];
-  heroAnimations.length = 0;
-  state.heroAnimations = [];
-  state.loadedExternalClips = {};
-  state.failedExternalClips = {};
-  state.activeAnimName = null;
-  state.appliedClipName = null;
-  state.activeAnimIndex = -1;
-  state.proceduralMotionActive = false;
+  const isKayKit = isKayKitModel(activeHeroModelFile) || isKayKitModel(modelLabel);
+  if (isKayKit) {
+    const embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : [];
+    kaykitClips = embeddedClips;
+    const clipSummary = embeddedClips.map((a) => ({
+      name: a.name || '(unnamed)',
+      duration: Number((Number.isFinite(a.duration) ? a.duration : 0).toFixed(4)),
+    }));
+    console.log('[DenzThreePOC][KayKitClips]', JSON.stringify(clipSummary));
+    heroAnimations.length = 0;
+    state.heroAnimations = clipSummary;
+    state.loadedExternalClips = {};
+    state.failedExternalClips = {};
+    state.activeAnimIndex = -1;
+    state.proceduralMotionActive = false;
+
+    if (embeddedClips.length > 0) {
+      const startClip = selectKayKitIdleClip(embeddedClips);
+      kaykitMixer = new THREE.AnimationMixer(heroRoot);
+      kaykitActiveAction = kaykitMixer.clipAction(startClip);
+      kaykitActiveAction.setLoop(THREE.LoopRepeat, Infinity);
+      kaykitActiveAction.play();
+      state.activeAnimName = startClip ? (startClip.name || '(unnamed)') : null;
+      state.appliedClipName = state.activeAnimName;
+      state.activePoseMode = 'KAYKIT_IDLE';
+      notifyHost('DIAG', {
+        message: `KayKit ${modelLabel}.glb: ${embeddedClips.length} klip tertanam, memutar "${state.activeAnimName}"`,
+        error: false,
+      });
+    } else {
+      state.activeAnimName = null;
+      state.appliedClipName = null;
+      state.activePoseMode = 'STATIC';
+      const noClipMsg = `KayKit ${modelLabel}.glb tidak memiliki klip animasi tertanam (animations.length === 0).`;
+      console.warn('[DenzThreePOC][KayKitClips]', noClipMsg);
+      notifyHost('DIAG', { message: noClipMsg, error: false });
+    }
+  } else {
+    // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
+    gltf.animations = [];
+    heroAnimations.length = 0;
+    state.heroAnimations = [];
+    state.loadedExternalClips = {};
+    state.failedExternalClips = {};
+    state.activeAnimName = null;
+    state.appliedClipName = null;
+    state.activeAnimIndex = -1;
+    state.proceduralMotionActive = false;
+  }
 
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
   heroRightHandBone = rightHandBone;
@@ -2495,7 +2573,7 @@ try {
       const fallbackFile = sanitizeHeroGlbFileName(fallbackModelFileName);
       const candidates = [];
       const seen = new Set();
-      for (const f of [primaryFile, fallbackFile, 'soldier_sf.glb', 'hero_male.glb']) {
+      for (const f of [primaryFile, fallbackFile, 'soldier_sf.glb', 'hero_male.glb', 'Knight.glb']) {
         if (!f) continue;
         const k = f.toLowerCase();
         if (seen.has(k)) continue;
@@ -2768,17 +2846,23 @@ try {
       heroRoot.rotation.set(0, 0, 0);
     }
 
-    // Player character renders statically (zero AnimationMixer, zero procedural motion/sway/bone-aim).
-    // Only zombie monster & boss monster entities play animations via monsterController.
+    // Legacy player characters render statically (zero AnimationMixer).
+    // KayKit Knight uses its dedicated kaykitMixer; zombie & boss use monsterController.
     if (heroMotionGroup) {
       heroMotionGroup.position.set(0, 0, 0);
       heroMotionGroup.rotation.set(0, 0, 0);
       heroMotionGroup.scale.set(1, 1, 1);
     }
-    state.activeAnimName = null;
-    state.appliedClipName = null;
-    state.poseFallbackUsed = false;
-    state.activePoseMode = 'STATIC';
+    if (kaykitMixer) {
+      kaykitMixer.update(dt);
+      state.poseFallbackUsed = false;
+      state.activePoseMode = 'KAYKIT_IDLE';
+    } else {
+      state.activeAnimName = null;
+      state.appliedClipName = null;
+      state.poseFallbackUsed = false;
+      state.activePoseMode = 'STATIC';
+    }
     if (mysticForestEnv) {
       mysticForestEnv.setActivePoseMode(state.activePoseMode);
       mysticForestEnv.update(camera);

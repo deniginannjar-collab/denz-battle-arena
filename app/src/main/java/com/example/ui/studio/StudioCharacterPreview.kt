@@ -132,6 +132,7 @@ fun StudioCharacterPreviewStage(
   var web3DReadyModel by remember { mutableStateOf<String?>(null) }
   var web3DFailed by remember { mutableStateOf(false) }
   var didShowInitialLegacy by remember { mutableStateOf(false) }
+  var web3DClipInfoText by remember { mutableStateOf<String?>(null) }
 
   val is3DActiveForPreset = !web3DFailed && web3DReadyModel != null
   val imageFallbackAlpha by animateFloatAsState(
@@ -370,10 +371,24 @@ fun StudioCharacterPreviewStage(
                       "READY" -> {
                         web3DFailed = false
                         val readyModel = json?.optString("model").orEmpty().ifBlank { latestPreset.modelFileName }
+                        val isKayKit = json?.optBoolean("isKayKit", false) == true
+                        val kaykitClipCount = json?.optInt("kaykitClipCount", 0) ?: 0
+                        val activeClip = json?.optString("activeClip").orEmpty()
+                        val kaykitStatus = json?.optString("kaykitClipStatus").orEmpty()
                         web3DReadyModel = readyModel
+                        web3DClipInfoText =
+                          if (isKayKit) {
+                            if (kaykitClipCount > 0) {
+                              "$kaykitClipCount klip • ${activeClip.ifBlank { "aktif" }}"
+                            } else {
+                              "Tidak ada klip tertanam di GLB"
+                            }
+                          } else {
+                            null
+                          }
                         android.util.Log.d(
                           "DenzStudioPreview",
-                          "READY model=$readyModel weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} socketMode=${json?.optString("weaponSocketMode", "NONE")}"
+                          "READY model=$readyModel isKayKit=$isKayKit kaykitClipCount=$kaykitClipCount activeClip=$activeClip kaykitStatus=$kaykitStatus weaponAttached=${json?.optBoolean("weaponAttached", false)} boneFoundName=${json?.optString("boneFoundName", "NONE")} weaponClipCount=${json?.optInt("weaponClipCount", 0)} socketMode=${json?.optString("weaponSocketMode", "NONE")}"
                         )
                         // Immediately flush currently selected weapon (handles Rifle/Pistol already selected at launch)
                         dispatchWeaponEquip(this@apply, latestActiveWeapon)
@@ -494,7 +509,13 @@ fun StudioCharacterPreviewStage(
           .testTag("studio_preview_model_chip"),
     ) {
       Text(
-        text = if (is3DActiveForPreset) "${preset.label.uppercase()} • 3D" else preset.label.uppercase(),
+        text =
+          if (is3DActiveForPreset) {
+            val clipSuffix = web3DClipInfoText?.let { " • $it" }.orEmpty()
+            "${preset.label.uppercase()} • 3D$clipSuffix"
+          } else {
+            preset.label.uppercase()
+          },
         fontFamily = SpaceGroteskFontFamily,
         fontSize = 7.5.sp,
         fontWeight = FontWeight.Bold,

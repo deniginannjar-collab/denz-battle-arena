@@ -45,6 +45,20 @@
         "animationsRequired": [],
         "estimatedSizeMB": "3.5 MB (shared skeleton)",
         "status": "perlu_verifikasi"
+      },
+      {
+        "id": "knight_kaykit",
+        "name": "Knight (KayKit Character)",
+        "targetPath": "assets/models/Knight.glb",
+        "format": ".glb",
+        "source": "KayKit Adventurers (Embedded Animations)",
+        "sourceUrl": "https://kaylousberg.itch.io/kaykit-adventurers",
+        "license": "CC0 1.0 Public Domain",
+        "commercialAllowed": true,
+        "animationsRequired": ["Idle", "Walking_A", "Running_A"],
+        "embeddedAnimationCount": 76,
+        "estimatedSizeMB": "3.66 MB",
+        "status": "tersedia"
       }
     ],
     "creatures": [
