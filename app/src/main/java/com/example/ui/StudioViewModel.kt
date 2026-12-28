@@ -914,6 +914,49 @@ class StudioViewModel : ViewModel() {
         }
         markSimCheck("SIM-07", SimCheckStatus.PASS, "Skill Neon Nova aktif & tervalidasi")
       }
+      "TACTICAL_STAGE_UPDATE" -> {
+        val stageId = json.optInt("stageId", 1)
+        val stageName = json.optString("stageName", "Stage $stageId")
+        val stageTimeLeft = json.optInt("stageTimeLeft", 120)
+        val gateActive = json.optBoolean("gateActive", false)
+        val gateId = json.optInt("gateId", 0)
+        val gateName = json.optString("gateName", "")
+        val gateTimeLeft = json.optInt("gateTimeLeft", 60)
+        val gateObjective = json.optString("gateObjective", "")
+        val gateProgress = json.optString("gateProgress", "")
+        val archetypesArr = json.optJSONArray("activeArchetypes")
+        val archetypesList = mutableListOf<String>()
+        if (archetypesArr != null) {
+          for (i in 0 until archetypesArr.length()) {
+            archetypesList.add(archetypesArr.optString(i))
+          }
+        }
+        val isHardReset = json.optBoolean("hardReset", false)
+        _uiState.update { state ->
+          val targetMsg = if (isHardReset) {
+            "Gagal Gerbang! Reset penuh ke Stage 1."
+          } else if (gateActive) {
+            "Tantangan Gerbang $gateId: $gateObjective ($gateTimeLeft s)"
+          } else {
+            "$stageName ($stageTimeLeft s)"
+          }
+          state.copy(
+            arenaSummary = state.arenaSummary.copy(
+              tacticalStageId = stageId,
+              tacticalStageName = stageName,
+              tacticalStageTimeLeft = stageTimeLeft,
+              tacticalGateActive = gateActive,
+              tacticalGateId = gateId,
+              tacticalGateName = gateName,
+              tacticalGateTimeLeft = gateTimeLeft,
+              tacticalGateObjective = gateObjective,
+              tacticalGateProgress = gateProgress,
+              tacticalActiveArchetypes = archetypesList,
+              nearbyTargetLabel = targetMsg,
+            )
+          )
+        }
+      }
       "READY" -> {
         val renderer = json.optString("renderer", "WebGL 3D")
         _uiState.update { state ->

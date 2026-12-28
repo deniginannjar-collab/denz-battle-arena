@@ -104,8 +104,7 @@ fun resolveWeaponModelAssetPath(context: Context, weapon: ArenaWeaponType): Stri
  * - Always renders the instant Compose Image fallback (with hop/scale bounce, glowing ring,
  *   and character/emote badge when celebrationTrigger fires).
  * - Simultaneously mounts a lightweight transparent Three.js WebView that loads the mapped
- *   .glb model and plays a celebration clip (prioritizing avatar_brag_claps.glb / clap / cheer)
- *   before returning smoothly to idle/siaga.
+ *   .glb character mesh statically (no player/avatar animations).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -179,8 +178,6 @@ fun StudioCharacterPreviewStage(
     val legacyFallback = ArenaCharacterPreset.SOLDIER.fallbackModelFileName
     val targetModel = preset.modelFileName.ifBlank { legacyModel }
     val targetFallback = preset.fallbackModelFileName.ifBlank { legacyFallback }
-    val celebrateNow = celebrationTrigger > 0
-
     if (!didShowInitialLegacy) {
       didShowInitialLegacy = true
       if (preset != ArenaCharacterPreset.SOLDIER) {
@@ -188,7 +185,7 @@ fun StudioCharacterPreviewStage(
           append("window.DenzStudioPreview && window.DenzStudioPreview.loadCharacter(")
           append(JSONObject.quote(legacyModel)).append(", ")
           append(JSONObject.quote(legacyFallback)).append(", ")
-          append(JSONObject.quote(ArenaCharacterPreset.SOLDIER.celebrationClipName)).append(", ")
+          append(JSONObject.quote("")).append(", ")
           append(JSONObject.quote(ArenaCharacterPreset.SOLDIER.accentHex)).append(", false)")
         }
         webViewRef?.evaluateJavascript(legacyJs, null)
@@ -200,10 +197,8 @@ fun StudioCharacterPreviewStage(
       append("window.DenzStudioPreview && window.DenzStudioPreview.loadCharacter(")
       append(JSONObject.quote(targetModel)).append(", ")
       append(JSONObject.quote(targetFallback)).append(", ")
-      append(JSONObject.quote(preset.celebrationClipName)).append(", ")
-      append(JSONObject.quote(preset.accentHex)).append(", ")
-      append(celebrateNow)
-      append(")")
+      append(JSONObject.quote("")).append(", ")
+      append(JSONObject.quote(preset.accentHex)).append(", false)")
     }
     webViewRef?.evaluateJavascript(js, null)
   }

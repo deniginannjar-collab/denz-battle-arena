@@ -188,6 +188,11 @@ fun TacticalRadarMiniMap(
         if (arenaSummary.bossActive && arenaSummary.bossHp > 0) {
           drawWorldBlip(0f, -12f, Color(0xFFFF6D00), 5.2f, isDiamond = true)
         }
+        if (arenaSummary.tacticalGateActive && arenaSummary.tacticalGateId == 2) {
+          drawWorldBlip(0f, -14f, DenzGold, 4.5f, isDiamond = true)
+          drawWorldBlip(12f, 2f, DenzGold, 4.5f, isDiamond = true)
+          drawWorldBlip(-12f, 4f, DenzGold, 4.5f, isDiamond = true)
+        }
 
         // Teammates / remote players
         allPlayers

@@ -4,8 +4,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const rootEl = document.getElementById('previewRoot');
 const ASSETS_BASE_URL = 'https://appassets.androidplatform.net/assets/';
 const MODELS_BASE_URL = `${ASSETS_BASE_URL}models/`;
-const CELEBRATE_CLIP_PATTERN = /brag|clap|celebrat|cheer|victory|dance|emote|boxing|skill_03|arise/i;
-const IDLE_CLIP_PATTERN = /idle|stand|breath/i;
 
 function notifyHost(eventType, payload) {
   if (window.AndroidStudioPreviewBridge && typeof window.AndroidStudioPreviewBridge.onPreviewEvent === 'function') {
@@ -46,7 +44,6 @@ const state = {
 const modelCache = new Map();
 const weaponBufferCache = new Map();
 const weaponThumbCache = new Map();
-let cachedAvaturnClapClip = null;
 let scene = null;
 let camera = null;
 let renderer = null;
@@ -61,9 +58,7 @@ let activeRightArmBone = null;
 let activeRightForeArmBone = null;
 let activeRightArmBaseQuat = null;
 let activeRightForeArmBaseQuat = null;
-let activeMixer = null;
-let activeAction = null;
-const actionsMap = new Map();
+const playerAnimations = [];
 let pedestalRing = null;
 let dragPointer = null;
 const loader = new GLTFLoader();
@@ -98,93 +93,13 @@ function parseGlb(buffer) {
   });
 }
 
-async function ensureAvaturnClapClip() {
-  if (cachedAvaturnClapClip) return cachedAvaturnClapClip;
-  const buf = await fetchGlbBuffer('avatar_brag_claps.glb');
-  if (!buf) return null;
-  try {
-    const gltf = await parseGlb(buf);
-    const clips = Array.isArray(gltf.animations) ? gltf.animations : [];
-    cachedAvaturnClapClip =
-      clips.find((c) => c.name === 'Brag_n_Claps_Clean') ||
-      clips.find((c) => /clap|brag|celebrat|cheer/i.test(c.name)) ||
-      clips[0] ||
-      null;
-    return cachedAvaturnClapClip;
-  } catch (e) {
-    return null;
-  }
-}
-
-function findBestClip(keywordsPattern, preferredName = null) {
-  const keys = Array.from(actionsMap.keys());
-  if (preferredName) {
-    const exact = keys.find((k) => k.toLowerCase() === String(preferredName).toLowerCase());
-    if (exact) return exact;
-  }
-  if (keywordsPattern) {
-    const hit = keys.find((k) => keywordsPattern.test(k));
-    if (hit) return hit;
-  }
-  return null;
-}
-
-function playClip(clipName, loopOnce = false, fadeSec = 0.2, timeScale = 1.0) {
-  if (!activeMixer || !clipName) return null;
-  const next = actionsMap.get(clipName);
-  if (!next) return null;
-
-  next.reset();
-  next.enabled = true;
-  next.paused = false;
-  next.setEffectiveWeight(1);
-  next.setEffectiveTimeScale(timeScale);
-  if (loopOnce) {
-    next.setLoop(THREE.LoopOnce, 1);
-    next.clampWhenFinished = true;
-  } else {
-    next.setLoop(THREE.LoopRepeat, Infinity);
-    next.clampWhenFinished = false;
-  }
-  next.play();
-
-  if (activeAction && activeAction !== next) {
-    activeAction.crossFadeTo(next, fadeSec, false);
-  } else {
-    next.fadeIn(fadeSec);
-  }
-  activeAction = next;
-  state.activeClipName = clipName;
-  return clipName;
-}
-
-function returnToIdle() {
+function triggerCelebration() {
   state.celebrating = false;
-  const idleKey = findBestClip(IDLE_CLIP_PATTERN);
-  if (idleKey) {
-    playClip(idleKey, false, 0.24, 1.0);
-  } else if (actionsMap.size > 0) {
-    const fallbackKey = Array.from(actionsMap.keys())[0];
-    playClip(fallbackKey, false, 0.24, 0.7);
-  }
-}
-
-function triggerCelebration(preferredClip = null, durationSec = 2.6) {
-  state.celebrating = true;
-  state.celebrationTimer = Math.max(1.2, Number(durationSec) || 2.6);
-  state.bounceTimer = 0.65;
-
-  const targetClip =
-    findBestClip(/brag|clap|celebrat|cheer/i, preferredClip || state.preferredCelebrationClip) ||
-    findBestClip(CELEBRATE_CLIP_PATTERN, preferredClip || state.preferredCelebrationClip);
-
-  if (targetClip) {
-    playClip(targetClip, true, 0.16, 1.05);
-    notifyHost('CELEBRATION_STARTED', { model: state.modelFile, clip: targetClip });
-    return targetClip;
-  }
-  notifyHost('CELEBRATION_STARTED', { model: state.modelFile, clip: 'PROCEDURAL_HOP' });
-  return 'PROCEDURAL_HOP';
+  state.celebrationTimer = 0;
+  state.bounceTimer = 0;
+  state.activeClipName = null;
+  notifyHost('CELEBRATION_STARTED', { model: state.modelFile, clip: null });
+  return null;
 }
 
 function clearActiveWeapon() {
@@ -223,12 +138,7 @@ function clearWeaponSocket() {
 
 function clearCurrentModel() {
   clearWeaponSocket();
-  if (activeMixer) {
-    activeMixer.stopAllAction();
-    activeMixer = null;
-  }
-  actionsMap.clear();
-  activeAction = null;
+  playerAnimations.length = 0;
   if (activeModel && stageGroup) {
     stageGroup.remove(activeModel);
     disposeTempObject3D(activeModel);
@@ -288,13 +198,7 @@ function safeInvScaleComponent(v) {
 }
 
 function countWeaponActionClips() {
-  let count = 0;
-  for (const key of actionsMap.keys()) {
-    if (/weapon|pistol|rifle|shotgun|fire|shoot|aim|reload|melee|sword|dagger|attack/i.test(key)) {
-      count++;
-    }
-  }
-  return count;
+  return 0;
 }
 
 function attachWeaponFallbackAnchor(socket) {
@@ -975,52 +879,28 @@ async function loadCharacter(modelFile, fallbackFile = null, preferredClip = nul
     state.isAvaturnRig = detectAvaturnRig(model);
     attachWeaponSocketToModel(model);
 
-    activeMixer = new THREE.AnimationMixer(model);
-    activeMixer.addEventListener('finished', () => {
-      if (state.celebrating) {
-        returnToIdle();
-      }
-    });
-
-    const embeddedClips = Array.isArray(gltf.animations) ? gltf.animations : [];
-    for (const clip of embeddedClips) {
-      if (clip && clip.name) {
-        actionsMap.set(clip.name, activeMixer.clipAction(clip));
-      }
-    }
-
-    // For Avaturn rigs with no embedded clips (e.g. hero_male.glb), attach avatar_brag_claps.glb clip.
-    if (state.isAvaturnRig && !findBestClip(/brag|clap|celebrat|cheer/i)) {
-      const clapClip = await ensureAvaturnClapClip();
-      if (reqId !== state.loadRequestId) return;
-      if (clapClip && activeMixer) {
-        actionsMap.set(clapClip.name, activeMixer.clipAction(clapClip));
-      }
-    }
-
-    state.weaponClipCount = countWeaponActionClips();
+    // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
+    gltf.animations = [];
+    playerAnimations.length = 0;
+    state.activeClipName = null;
+    state.weaponClipCount = 0;
     state.ready = true;
     notifyHost('READY', {
       model: resolvedFile,
-      animations: Array.from(actionsMap.keys()),
+      animations: [],
       isAvaturnRig: state.isAvaturnRig,
       weaponSocketMode: state.weaponSocketMode,
       weaponAttached: state.weaponAttached,
       boneFoundName: state.boneFoundName,
-      weaponClipCount: state.weaponClipCount,
+      weaponClipCount: 0,
     });
 
-    // Capture the exact idle portrait thumbnail before firing celebration/equip
-    returnToIdle();
+    // Capture the static portrait thumbnail
     capturePortraitThumbnail(resolvedFile);
 
     // Re-equip active weapon automatically onto the newly mounted character
     if (state.activeWeaponType && state.activeWeaponType !== 'none') {
       setWeapon(state.activeWeaponType, state.activeWeaponModelPath);
-    }
-
-    if (celebrateNow) {
-      triggerCelebration(preferredClip, 2.8);
     }
   } catch (err) {
     if (reqId !== state.loadRequestId) return;
@@ -1120,37 +1000,8 @@ try {
     },
   };
 
-  const _tmpBonePos = new THREE.Vector3();
-  const _tmpChildPos = new THREE.Vector3();
-  const _tmpCurDir = new THREE.Vector3();
-  const _tmpDeltaQ = new THREE.Quaternion();
-  const _tmpCurWorldQ = new THREE.Quaternion();
-  const _tmpTargetWorldQ = new THREE.Quaternion();
   const _tmpParentWorldQ = new THREE.Quaternion();
   const _tmpStageWorldQ = new THREE.Quaternion();
-  const _tmpAimDir = new THREE.Vector3();
-  const _tmpRecoilEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const _tmpRecoilQ = new THREE.Quaternion();
-
-  function applyStudioBoneAim(bone, targetChild, desiredWorldDir, blend) {
-    if (!bone || !targetChild || blend <= 0.005) return;
-    bone.updateWorldMatrix(true, false);
-    targetChild.updateWorldMatrix(true, false);
-    bone.getWorldPosition(_tmpBonePos);
-    targetChild.getWorldPosition(_tmpChildPos);
-    _tmpCurDir.subVectors(_tmpChildPos, _tmpBonePos);
-    if (_tmpCurDir.lengthSq() <= 0.0001) return;
-    _tmpCurDir.normalize();
-    _tmpDeltaQ.setFromUnitVectors(_tmpCurDir, desiredWorldDir);
-    bone.getWorldQuaternion(_tmpCurWorldQ);
-    _tmpTargetWorldQ.multiplyQuaternions(_tmpDeltaQ, _tmpCurWorldQ);
-    if (bone.parent) {
-      bone.parent.getWorldQuaternion(_tmpParentWorldQ);
-      _tmpParentWorldQ.invert();
-      _tmpTargetWorldQ.premultiply(_tmpParentWorldQ);
-    }
-    bone.quaternion.slerp(_tmpTargetWorldQ, Math.min(1, blend));
-  }
 
   let lastTs = performance.now();
   function animate(now) {
@@ -1158,78 +1009,43 @@ try {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
 
-    if (activeMixer) {
-      activeMixer.update(dt);
-    }
-    if (state.celebrating) {
-      state.celebrationTimer = Math.max(0, state.celebrationTimer - dt);
-      if (state.celebrationTimer <= 0) {
-        returnToIdle();
-      }
-    }
-    if (state.bounceTimer > 0) {
-      state.bounceTimer = Math.max(0, state.bounceTimer - dt);
-    }
-
+    // Static character presentation (no mixer, no idle sway, no bounce/hop, no bone aim animation)
     state.currentYawOffset += (state.targetYawOffset - state.currentYawOffset) * Math.min(1, dt * 8);
     if (stageGroup) {
-      const idleSway = Math.sin(now * 0.0012) * 0.08;
-      stageGroup.rotation.y = state.currentYawOffset + idleSway;
-      const bounceProg = state.bounceTimer > 0 ? 1 - state.bounceTimer / 0.65 : 0;
-      const hopY = state.bounceTimer > 0 ? Math.sin(bounceProg * Math.PI) * 0.14 : 0;
-      stageGroup.position.y = hopY;
+      stageGroup.rotation.y = state.currentYawOffset;
+      stageGroup.position.y = 0;
       stageGroup.updateMatrixWorld(true);
     }
 
     if (state.muzzleFlashTimer > 0) {
       state.muzzleFlashTimer = Math.max(0, state.muzzleFlashTimer - dt);
-      if (state.muzzleFlashTimer <= 0 && activeMuzzleFlash) {
-        activeMuzzleFlash.visible = false;
+      if (activeMuzzleFlash) {
+        activeMuzzleFlash.visible = state.muzzleFlashTimer > 0;
       }
+    } else if (activeMuzzleFlash) {
+      activeMuzzleFlash.visible = false;
     }
-    if (state.recoilAmount > 0) state.recoilAmount = Math.max(0, state.recoilAmount - dt * 7.5);
-    const recoilLerp = Math.min(1, dt * 11);
-    state.recoilPosZ += (0 - state.recoilPosZ) * recoilLerp;
-    state.recoilPitchX += (0 - state.recoilPitchX) * recoilLerp;
+    state.recoilAmount = 0;
+    state.recoilPosZ = 0;
+    state.recoilPitchX = 0;
 
+    // Keep mounted weapon aligned statically inside right-hand socket
     const isFirearm = state.activeWeaponType === 'pistol' || state.activeWeaponType === 'rifle' || state.activeWeaponType === 'shotgun';
-    if (!state.celebrating && isFirearm && stageGroup) {
+    if (activeWeaponMesh && activeWeaponSocket && stageGroup && isFirearm) {
       stageGroup.getWorldQuaternion(_tmpStageWorldQ);
-      // Stance siap tembak / bidik forward (+Z di ruang karakter), axis-agnostic untuk Mixamo & Avaturn
-      _tmpAimDir.set(0, 0.06 + state.recoilAmount * 0.16, 1).normalize().applyQuaternion(_tmpStageWorldQ);
-      if (activeRightShoulderBone && activeRightArmBone) {
-        applyStudioBoneAim(activeRightShoulderBone, activeRightArmBone, _tmpAimDir, 0.25);
-      }
-      if (activeRightArmBone && activeRightHandBone) {
-        applyStudioBoneAim(activeRightArmBone, activeRightHandBone, _tmpAimDir, 0.78);
-      }
-      if (activeRightForeArmBone && activeRightHandBone) {
-        applyStudioBoneAim(activeRightForeArmBone, activeRightHandBone, _tmpAimDir, 0.56);
-      }
-      // Kunci orientasi senjata agar laras (+Z) selalu lurus ke depan & optic/slide selalu di atas (+Y)
-      if (activeWeaponMesh && activeWeaponSocket) {
-        activeWeaponSocket.updateWorldMatrix(true, false);
-        activeWeaponSocket.getWorldQuaternion(_tmpParentWorldQ);
-        _tmpParentWorldQ.invert();
-        _tmpRecoilEuler.set(state.recoilPitchX, 0, 0, 'YXZ');
-        _tmpRecoilQ.setFromEuler(_tmpRecoilEuler);
-        activeWeaponMesh.quaternion.copy(_tmpParentWorldQ).multiply(_tmpStageWorldQ).multiply(_tmpRecoilQ);
-        activeWeaponMesh.position.set(0, 0, state.recoilPosZ).applyQuaternion(activeWeaponMesh.quaternion);
-      }
-    } else if (activeWeaponMesh) {
-      // Lock cleanly with zero stale recoil or double-flip during melee or celebration states
+      activeWeaponSocket.updateWorldMatrix(true, false);
+      activeWeaponSocket.getWorldQuaternion(_tmpParentWorldQ);
+      _tmpParentWorldQ.invert();
+      activeWeaponMesh.quaternion.copy(_tmpParentWorldQ).multiply(_tmpStageWorldQ);
       activeWeaponMesh.position.set(0, 0, 0);
-      if (!state.celebrating && state.activeWeaponType === 'melee') {
-        activeWeaponMesh.rotation.set(0, 0, 0);
-      } else {
-        activeWeaponMesh.quaternion.identity();
-      }
+    } else if (activeWeaponMesh) {
+      activeWeaponMesh.position.set(0, 0, 0);
+      activeWeaponMesh.quaternion.identity();
     }
 
     if (pedestalRing && pedestalRing.material) {
-      const pulse = state.celebrating ? 1.0 + Math.sin(now * 0.012) * 0.12 : 1.0 + Math.sin(now * 0.003) * 0.03;
-      pedestalRing.scale.set(pulse, pulse, 1);
-      pedestalRing.material.opacity = state.celebrating ? 0.78 : 0.34;
+      pedestalRing.scale.set(1, 1, 1);
+      pedestalRing.material.opacity = 0.34;
     }
 
     renderer.render(scene, camera);

@@ -1,12 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import {
-  captureTargetBindRig,
-  retargetClipToTargetRig,
-  selectPrimaryActionClip,
-} from './anim_retarget.js';
 import { createGrenadeSystem } from './grenade_fx.js';
-import { createMonsterController, MONSTER_MODEL_FILES } from './monster_ai.js';
+import { createMonsterController, MONSTER_MODEL_FILES, MONSTER_ANIM_STATES } from './monster_ai.js';
 import { createMysticForestEnvironment } from './mystic_forest_placer.js';
 
 const rootEl = document.getElementById('threeRoot');
@@ -31,35 +26,12 @@ const WEAPON_TARGET_LENGTH_METERS = {
 const HERO_TARGET_HEIGHT_METERS = 1.78;
 const HERO_PRIMARY_CANDIDATES = [
   `${MODELS_BASE_URL}soldier_sf.glb`,
-  `${MODELS_BASE_URL}Meshy_AI_soldier_sf_20261226_animate.glb`,
 ];
 const HERO_FALLBACK_CANDIDATES = [
   `${MODELS_BASE_URL}hero_male.glb`,
 ];
-const HERO_ANIM_CLIP_SOURCES = [
-  {
-    preferredName: 'Brag_n_Claps_Clean',
-    urls: [
-      `${MODELS_BASE_URL}avatar_brag_claps.glb`,
-    ],
-  },
-];
-
-const PLAYER_ACTION_CLIP_FILES = [
-  { key: 'rifle_kneel_aim', file: 'rifle_kneel_aim.glb', priority: 1 },
-  { key: 'rifle_aim_walk', file: 'rifle_aim_walk.glb', priority: 1 },
-  { key: 'rifle_run', file: 'rifle_run.glb', priority: 1 },
-  { key: 'rifle_fire', file: 'rifle_fire.glb', priority: 1 },
-  { key: 'rifle_reload', file: 'rifle_reload.glb', priority: 1 },
-  { key: 'pistol_fire', file: 'pistol_fire.glb', priority: 1 },
-  { key: 'grenade_throw', file: 'grenade_throw.glb', priority: 2 },
-  { key: 'prone_idle', file: 'prone_idle.glb', priority: 2 },
-  { key: 'crawl_forward', file: 'crawl_forward.glb', priority: 2 },
-  { key: 'hit_react', file: 'hit_react.glb', priority: 2 },
-  { key: 'death_kneel_right', file: 'death_kneel_right.glb', priority: 2 },
-  { key: 'melee_dagger_combo', file: 'melee_dagger_combo.glb', priority: 2 },
-  { key: 'melee_sword_slash', file: 'melee_sword_slash.glb', priority: 2 },
-];
+const HERO_ANIM_CLIP_SOURCES = [];
+const PLAYER_ACTION_CLIP_FILES = [];
 
 function notifyHost(eventType, payload) {
   if (window.AndroidArenaBridge && typeof window.AndroidArenaBridge.onArenaEvent === 'function') {
@@ -351,136 +323,47 @@ const state = {
   bossActive: false
 };
 
+// Strictly monster-only animation event mapping (player/soldier/hero/avatar animations removed).
 const ANIMATION_EVENT_MAP = {
-  IDLE: { clip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.22 },
-  WALK: { clip: 'Walking', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
-  RUN: { clip: 'Running', loop: 'LoopRepeat', timeScale: 1.15, fade: 0.18 },
-  ATTACK: { clip: 'Attack', loop: 'LoopOnce', timeScale: 1.6, fade: 0.15 },
-  SKILL: { clip: 'Skill_03', loop: 'LoopOnce', timeScale: 1.0, fade: 0.15 },
-  UNARMED_ATTACK: { clip: 'Boxing_Practice', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
-  EMOTE: { clip: 'Boxing_Practice', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.18 },
-  LOW_HP: { clip: 'Unsteady_Walk', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.20 },
-  SABOTAGE: { clip: 'Unsteady_Walk', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.20 },
-  DEAD: { clip: 'death_kneel_right', fallbackClip: 'Dead', loop: 'LoopOnce', clampWhenFinished: true, timeScale: 1.0, fade: 0.15, model: 'death_kneel_right.glb' },
-  DEATH_KNEEL_RIGHT: { clip: 'death_kneel_right', fallbackClip: 'Dead', loop: 'LoopOnce', clampWhenFinished: true, timeScale: 1.0, fade: 0.15, model: 'death_kneel_right.glb' },
-  HIT_REACT: { clip: 'hit_react', fallbackClip: 'Unsteady_Walk', loop: 'LoopOnce', timeScale: 1.05, fade: 0.10, model: 'hit_react.glb' },
-  RIFLE_KNEEL_AIM: { clip: 'rifle_kneel_aim', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.15, model: 'rifle_kneel_aim.glb' },
-  RIFLE_AIM_WALK: { clip: 'rifle_aim_walk', fallbackClip: 'Walking', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.14, model: 'rifle_aim_walk.glb' },
-  RIFLE_RUN: { clip: 'rifle_run', fallbackClip: 'Running', loop: 'LoopRepeat', timeScale: 1.12, fade: 0.16, model: 'rifle_run.glb' },
-  RIFLE_FIRE: { clip: 'rifle_fire', loop: 'LoopOnce', timeScale: 1.35, fade: 0.08, model: 'rifle_fire.glb' },
-  RIFLE_RELOAD: { clip: 'rifle_reload', fallbackClip: 'Idle', loop: 'LoopOnce', timeScale: 1.0, fade: 0.15, model: 'rifle_reload.glb' },
-  PISTOL_FIRE: { clip: 'pistol_fire', loop: 'LoopOnce', timeScale: 1.25, fade: 0.08, model: 'pistol_fire.glb' },
-  GRENADE_THROW: { clip: 'grenade_throw', fallbackClip: 'Skill_03', loop: 'LoopOnce', timeScale: 1.1, fade: 0.12, model: 'grenade_throw.glb' },
-  PRONE_IDLE: { clip: 'prone_idle', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.16, model: 'prone_idle.glb' },
-  CRAWL_FORWARD: { clip: 'crawl_forward', fallbackClip: 'Walking', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.14, model: 'crawl_forward.glb' },
-  MELEE_DAGGER_COMBO: { clip: 'melee_dagger_combo', fallbackClip: 'Attack', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_dagger_combo.glb' },
-  MELEE_SWORD_SLASH: { clip: 'melee_sword_slash', fallbackClip: 'Attack', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_sword_slash.glb' },
-  // Canonical Phase 2 state aliases
-  CROUCH: { clip: 'rifle_kneel_aim', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.15, model: 'rifle_kneel_aim.glb' },
-  PRONE: { clip: 'prone_idle', fallbackClip: 'Idle', loop: 'LoopRepeat', timeScale: 1.0, fade: 0.16, model: 'prone_idle.glb' },
-  FIRE_PISTOL: { clip: 'pistol_fire', loop: 'LoopOnce', timeScale: 1.25, fade: 0.08, model: 'pistol_fire.glb' },
-  FIRE_RIFLE: { clip: 'rifle_fire', loop: 'LoopOnce', timeScale: 1.35, fade: 0.08, model: 'rifle_fire.glb' },
-  FIRE_SHOTGUN: { clip: 'rifle_fire', loop: 'LoopOnce', timeScale: 1.10, fade: 0.10, model: null },
-  MELEE: { clip: 'melee_sword_slash', fallbackClip: 'melee_dagger_combo', loop: 'LoopOnce', timeScale: 1.25, fade: 0.12, model: 'melee_sword_slash.glb' },
   MONSTER_WALK: { clip: 'MONSTER_WALK', loop: 'LoopRepeat', model: MONSTER_MODEL_FILES.walk },
   MONSTER_ROAR: { clip: 'MONSTER_ROAR', loop: 'LoopOnce', model: MONSTER_MODEL_FILES.roar },
   MONSTER_CLAW_SWIPE: { clip: 'MONSTER_CLAW_SWIPE', loop: 'LoopOnce', model: MONSTER_MODEL_FILES.clawSwipe },
-  ARISE: { clip: 'Arise', loop: 'LoopOnce', autoReturnTo: 'Idle', timeScale: 1.0, fade: 0.15 },
-  CELEBRATION: { clip: 'Brag_n_Claps_Clean', loop: 'LoopRepeat', model: 'avatar_brag_claps.glb' },
 };
 
-// Keep only 1 active player character in Three.js POC arena scene.
-// Asset avatar_brag_claps.glb remains in app/src/main/assets/models/ for Studio preview.
-const ENABLE_BACKGROUND_SPECTATOR = false;
-
-/**
- * External firearm animation hook config.
- * Drop a new .glb clip into assets/models/ and set `clipUrl` + `clipName`
- * for PISTOL / RIFLE / SHOTGUN without rewriting renderer code.
- * While no compatible firearm clip is loaded, melee/slash clips remain blocked and
- * procedural recoil + forward aim + muzzle flash + Raycaster tracer run automatically.
- */
-const WEAPON_ANIM_CONFIG = {
+// Pure weapon ballistics (no animation clips or clip URLs).
+const WEAPON_BALLISTICS = {
   pistol: {
     label: 'PISTOL',
-    clipName: 'pistol_fire',
-    clipUrl: `${MODELS_BASE_URL}pistol_fire.glb`,
-    aimClipName: 'pistol_fire',
-    keywords: ['pistol_fire', 'pistol_shoot', 'shoot', 'fire', 'pistol', 'aim'],
-    timeScale: 1.25,
-    fadeSec: 0.08,
     recoilPower: 0.52,
     range: 11.0,
     hitRange: 9.0,
     pelletCount: 1,
     spread: 0.018,
+    damage: 24,
   },
   rifle: {
     label: 'RIFLE',
-    clipName: 'rifle_fire',
-    clipUrl: `${MODELS_BASE_URL}rifle_fire.glb`,
-    aimClipName: 'rifle_kneel_aim',
-    walkClipName: 'rifle_aim_walk',
-    runClipName: 'rifle_run',
-    reloadClipName: 'rifle_reload',
-    keywords: ['rifle_fire', 'rifle_shoot', 'shoot', 'fire', 'rifle', 'aim'],
-    timeScale: 1.35,
-    fadeSec: 0.08,
     recoilPower: 0.72,
     range: 14.0,
     hitRange: 12.0,
     pelletCount: 1,
     spread: 0.012,
+    damage: 28,
   },
   shotgun: {
     label: 'SHOTGUN',
-    clipName: 'rifle_fire',
-    clipUrl: null,
-    aimClipName: 'rifle_kneel_aim',
-    keywords: ['shotgun_fire', 'shotgun_shoot', 'rifle_fire', 'shoot', 'fire', 'shotgun', 'aim'],
-    timeScale: 1.10,
-    fadeSec: 0.10,
     recoilPower: 1.0,
     range: 8.5,
     hitRange: 7.5,
     pelletCount: 4,
     spread: 0.09,
+    damage: 18,
   },
 };
 
-function getWeaponAnimConfig(weaponType) {
+function getWeaponBallistics(weaponType) {
   const key = normalizeWeaponType(weaponType);
-  return WEAPON_ANIM_CONFIG[key] || null;
-}
-
-function resolveWeaponFireClip(weaponType) {
-  const cfg = getWeaponAnimConfig(weaponType);
-  if (!cfg) return null;
-  if (cfg.clipName) {
-    const exact = Array.from(heroActions.keys()).find(
-      (k) => k.toLowerCase() === String(cfg.clipName).toLowerCase()
-    );
-    if (exact && isFirearmClipCompatible(exact)) return exact;
-  }
-  const kwMatch = findAnimKeyByKeywords(cfg.keywords || ['shoot', 'fire', 'gun', 'aim']);
-  return kwMatch && isFirearmClipCompatible(kwMatch) ? kwMatch : null;
-}
-
-function playWeaponFireAnimation(weaponType) {
-  const cfg = getWeaponAnimConfig(weaponType);
-  const clipName = resolveWeaponFireClip(weaponType);
-  if (clipName && cfg) {
-    playHeroAnimation(clipName, cfg.fadeSec || 0.10, true, cfg.timeScale || 1.25);
-    return clipName;
-  }
-  const fallbackBlocked = findAnimKeyByKeywords(['attack', 'slash', 'swing']);
-  if (!state.firearmGuardLoggedFor.has(weaponType)) {
-    state.firearmGuardLoggedFor.add(weaponType);
-    console.log(
-      `[DenzThreePOC][FirearmGuard] Blocking melee clip "${fallbackBlocked || 'none'}" for firearm "${weaponType}"; using forward aim pose + procedural recoil + tracer.`
-    );
-  }
-  return null;
+  return WEAPON_BALLISTICS[key] || null;
 }
 
 let renderer = null;
@@ -489,14 +372,7 @@ let camera = null;
 let playerGroup = null;
 let heroMotionGroup = null;
 let heroRoot = null;
-let heroBindRig = null;
-let heroMixer = null;
-const heroActions = new Map();
-const heroActionList = [];
-let activeHeroAction = null;
-let spectatorGroup = null;
-let spectatorMixer = null;
-let spectatorAction = null;
+const heroAnimations = [];
 let weaponSocketRight = null;
 let weaponPivot = null;
 let weaponGlbLoader = null;
@@ -1450,71 +1326,39 @@ function getWeaponInfo() {
   };
 }
 
-const FIREARM_CLIP_PATTERN = /shoot|fire|gun|pistol|rifle|shotgun|aim|reload/i;
-const MELEE_CLIP_PATTERN = /attack|slash|swing|sword|blade|strike|cleave|melee|dagger/i;
-
-function isFirearmClipCompatible(clipName) {
-  if (!clipName) return false;
-  if (MELEE_CLIP_PATTERN.test(clipName)) return false;
-  return FIREARM_CLIP_PATTERN.test(clipName);
-}
-
 function findArmBone(bones, names) {
   const lowered = names.map((n) => n.toLowerCase());
   return bones.find((b) => lowered.includes(String(b.name || '').trim().toLowerCase())) || null;
 }
 
 function buildGlbDiagnostics() {
-  const animationNames = state.heroAnimations.map((a) => a.name);
   const boneNames = state.heroBones.map((b) => b.name);
-  const fireClips = animationNames.filter((name) => isFirearmClipCompatible(name));
-  const meleeClips = animationNames.filter((name) => MELEE_CLIP_PATTERN.test(name));
   return {
     model: state.heroModelLabel || 'unknown',
-    animationsCount: animationNames.length,
-    animations: animationNames,
-    hasFireClip: fireClips.length > 0,
-    fireClips,
-    meleeClipsBlockedForFirearm: meleeClips,
+    animationsCount: 0,
+    animations: [],
+    hasFireClip: false,
+    fireClips: [],
     bonesCount: boneNames.length,
     bones: boneNames,
-    aimBones: {
-      rightShoulder: heroRightShoulderBone ? heroRightShoulderBone.name : null,
-      rightArm: heroRightArmBone ? heroRightArmBone.name : null,
-      rightForeArm: heroRightForeArmBone ? heroRightForeArmBone.name : null,
-      rightHand: heroRightHandBone ? heroRightHandBone.name : null,
-    },
+    monsterAnimStates: MONSTER_ANIM_STATES,
   };
 }
 
-function logActiveGlbDiagnosticsOnce(modelLabel, bones, animations) {
-  const animNames = (animations || []).map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
+function logActiveGlbDiagnosticsOnce(modelLabel, bones) {
   const boneNames = (bones || []).map((b) => (typeof b === 'string' ? b : b.name)).filter(Boolean);
-  const diagKey = `${modelLabel || 'unknown'}::${animNames.join('|')}::${boneNames.length}`;
+  const diagKey = `${modelLabel || 'unknown'}::${boneNames.length}`;
   if (state.glbDiagLogged.has(diagKey)) return null;
   state.glbDiagLogged.add(diagKey);
 
-  const fireClips = animNames.filter((name) => isFirearmClipCompatible(name));
-  const hasFireClip = fireClips.length > 0;
   const payload = {
     model: modelLabel || 'unknown',
-    hasFireClip,
-    fireClips,
-    animations: animNames,
+    animations: [],
     bones: boneNames,
   };
   console.log(
-    `[DenzThreePOC][GLB-Diagnostics] model=${payload.model}, hasFireClip=${hasFireClip}, fireClips=[${fireClips.join(', ')}], animations(${animNames.length})=[${animNames.join(', ')}]`
+    `[DenzThreePOC][GLB-Diagnostics] model=${payload.model}, playerAnimations=0 (monster-only animations enabled), bones=${boneNames.length}`
   );
-  console.log(
-    `[DenzThreePOC][GLB-Bones] model=${payload.model}, total=${boneNames.length}, bones=[${boneNames.join(', ')}]`
-  );
-  notifyHost('DIAG', {
-    message: hasFireClip
-      ? `GLB ${payload.model}: clip tembak ditemukan (${fireClips.join(', ')})`
-      : `GLB ${payload.model}: tidak ada clip fire/shoot/aim (${animNames.length} clip, ${boneNames.length} bone) — aim prosedural aktif`,
-    error: false,
-  });
   return payload;
 }
 
@@ -1539,13 +1383,15 @@ function spawnBulletTracer() {
     );
   }
 
-  const cfg = getWeaponAnimConfig(state.weaponType);
+  const cfg = getWeaponBallistics(state.weaponType);
   const fwdX = Math.sin(state.player.yaw);
   const fwdZ = Math.cos(state.player.yaw);
   const range = cfg ? cfg.range : 11.0;
   const pelletCount = cfg ? cfg.pelletCount : 1;
   const baseSpread = cfg ? cfg.spread : 0.018;
-  const rayTargets = monsterController ? [monsterController.root] : (monsterMesh ? [monsterMesh] : []);
+  const rayTargets = monsterController && typeof monsterController.getRayTargets === 'function'
+    ? monsterController.getRayTargets()
+    : (monsterController ? [monsterController.root] : (monsterMesh ? [monsterMesh] : []));
 
   for (let i = 0; i < pelletCount; i++) {
     const spreadAngle = (Math.random() - 0.5) * 2 * baseSpread;
@@ -1565,7 +1411,11 @@ function spawnBulletTracer() {
       const hits = bulletRaycaster.intersectObjects(rayTargets, true);
       if (hits.length > 0 && hits[0].point) {
         endPos.copy(hits[0].point);
-        if (monsterController) {
+        let hitHandled = false;
+        if (monsterController && typeof monsterController.handleRaycastHit === 'function') {
+          hitHandled = monsterController.handleRaycastHit(hits[0], state.weaponType, cfg ? cfg.damage : 24);
+        }
+        if (!hitHandled && monsterController) {
           monsterController.flashHit(0.22);
         }
         state.monster.hitFlash = Math.max(state.monster.hitFlash, 0.22);
@@ -1591,7 +1441,7 @@ function spawnBulletTracer() {
 
 function triggerMuzzleFlashAndRecoil() {
   if (!state.weaponVisible || state.weaponType === 'none' || state.weaponType === 'melee') return;
-  const cfg = getWeaponAnimConfig(state.weaponType);
+  const cfg = getWeaponBallistics(state.weaponType);
   state.muzzleFlashTimer = 0.095;
   const power = cfg ? cfg.recoilPower : 0.52;
   state.recoilAmount = power;
@@ -1659,49 +1509,32 @@ function completeReload() {
 function triggerReloadSequence() {
   if (state.player.isDead) return null;
   if (!state.weaponVisible || state.weaponType === 'none') return null;
-  if (state.player.reloadTimer > 0) return state.activeAnimName;
+  if (state.player.reloadTimer > 0) return null;
 
   const key = state.weaponType;
   const slot = state.ammo[key] || state.ammo.rifle;
-  const reloadClipEntry = heroActionList.find((a) => a.name === 'rifle_reload');
-  const reloadDur = reloadClipEntry && reloadClipEntry.duration > 0.3
-    ? Math.min(2.2, reloadClipEntry.duration)
-    : (slot ? slot.reloadSec : 1.5);
+  const reloadDur = slot ? slot.reloadSec : 1.5;
 
   state.player.reloadTimer = reloadDur;
   state.player.fireTimer = 0;
   state.aimHoldTimer = 0;
   notifyAmmoState();
-
-  const reloadKey = findAnimKeyByKeywords(['rifle_reload', 'reload']);
-  if (reloadKey) {
-    return playHeroAnimation(reloadKey, 0.15, true, 1.0);
-  }
-  return state.activeAnimName;
+  return null;
 }
 
 function triggerGrenadeSequence() {
   if (state.player.isDead) return null;
   if (state.player.grenadeTimer > 0 || state.player.grenadeCooldown > 0) return null;
 
-  const gClipEntry = heroActionList.find((a) => a.name === 'grenade_throw');
-  const clipDur = gClipEntry && gClipEntry.duration > 0.35
-    ? Math.min(1.6, gClipEntry.duration)
-    : 1.1;
-
-  state.player.grenadeTimer = clipDur;
-  state.player.grenadeSpawnDelay = clipDur * 0.44;
+  const dur = 0.9;
+  state.player.grenadeTimer = dur;
+  state.player.grenadeSpawnDelay = dur * 0.35;
   state.player.grenadePending = true;
   state.player.grenadeCooldown = 3.2;
-
-  const grenadeKey = findAnimKeyByKeywords(['grenade_throw', 'grenade', 'skill_03', 'attack']);
-  if (grenadeKey) {
-    playHeroAnimation(grenadeKey, 0.12, true, 1.1);
-  }
-  return grenadeKey || 'PROCEDURAL_GRENADE';
+  return null;
 }
 
-function resetHeroPoseState({ resetBones = false } = {}) {
+function resetHeroPoseState() {
   if (heroMotionGroup) {
     heroMotionGroup.position.set(0, 0, 0);
     heroMotionGroup.rotation.set(0, 0, 0);
@@ -1710,20 +1543,6 @@ function resetHeroPoseState({ resetBones = false } = {}) {
   if (heroRoot) {
     heroRoot.position.y = heroBindFootOffsetY;
     heroRoot.rotation.set(0, 0, 0);
-  }
-  if (resetBones && heroBindRig && Array.isArray(heroBindRig.orderedBones) && heroBindRig.bindLocalQuatByName) {
-    for (const bone of heroBindRig.orderedBones) {
-      const bindQ = heroBindRig.bindLocalQuatByName.get(bone.name);
-      if (bindQ) {
-        bone.quaternion.copy(bindQ);
-      }
-    }
-    if (heroBindRig.hipBoneName && heroBindRig.hipBindLocalPos) {
-      const hip = heroRoot ? heroRoot.getObjectByName(heroBindRig.hipBoneName) : null;
-      if (hip) {
-        hip.position.copy(heroBindRig.hipBindLocalPos);
-      }
-    }
   }
 }
 
@@ -1740,13 +1559,13 @@ function setPlayerPosture(nextPosture) {
     if (Math.abs(state.player.vy) <= 0.01 && state.player.y <= groundY + 0.15) {
       state.player.y = groundY;
     }
-    resetHeroPoseState({ resetBones: true });
+    resetHeroPoseState();
     notifyHost('POSTURE_CHANGED', {
       posture: resolved,
       stance: resolved,
       requestedStance: resolved,
-      appliedClipName: state.appliedClipName,
-      poseFallbackUsed: state.poseFallbackUsed,
+      appliedClipName: null,
+      poseFallbackUsed: false,
     });
   }
   return state.player.posture;
@@ -1764,12 +1583,8 @@ function triggerHitReactSequence(damage = 10) {
   if (state.player.isDead) return null;
   state.player.hitReactTimer = 0.48;
   state.cameraShake = Math.max(state.cameraShake, 0.45);
-  const hitKey = findAnimKeyByKeywords(['hit_react', 'gut_punch', 'unsteady_walk', 'unsteady']);
-  if (hitKey) {
-    playHeroAnimation(hitKey, 0.10, true, 1.05);
-  }
   notifyHost('PLAYER_HIT_REACT', { damage });
-  return hitKey || 'PROCEDURAL_HIT_REACT';
+  return null;
 }
 
 function triggerMeleeSequence(style = 'auto') {
@@ -1777,44 +1592,31 @@ function triggerMeleeSequence(style = 'auto') {
   const pickDagger = style === 'dagger' || (style !== 'sword' && (state.player.meleeComboIdx % 2 === 1));
   state.player.meleeComboIdx = (state.player.meleeComboIdx + 1) % 2;
 
-  const preferredKeywords = pickDagger
-    ? ['melee_dagger_combo', 'melee_sword_slash', 'attack', 'boxing_practice']
-    : ['melee_sword_slash', 'melee_dagger_combo', 'attack', 'boxing_practice'];
-  const meleeKey = findAnimKeyByKeywords(preferredKeywords);
-  const clipEntry = meleeKey ? heroActionList.find((a) => a.name === meleeKey) : null;
-  state.player.meleeTimer = clipEntry && clipEntry.duration > 0.25 ? Math.min(1.0, clipEntry.duration * 0.85) : 0.65;
-  state.player.attackTimer = state.player.meleeTimer;
+  state.player.meleeTimer = 0.45;
+  state.player.attackTimer = 0.45;
 
-  if (meleeKey) {
-    playHeroAnimation(meleeKey, 0.12, true, 1.25);
+  let hitHandled = false;
+  if (monsterController && typeof monsterController.onMeleeHit === 'function') {
+    hitHandled = monsterController.onMeleeHit(state.player, 3.6, 35);
   }
-
   const mPos = monsterController ? monsterController.state : state.monster;
   const d = Math.hypot(state.player.x - mPos.x, state.player.z - mPos.z);
-  if (d < 3.6) {
-    if (monsterController) monsterController.flashHit(0.28);
+  if (hitHandled || d < 3.6) {
+    if (!hitHandled && monsterController) monsterController.flashHit(0.28);
     state.monster.hitFlash = 0.28;
     notifyHost('HIT_MONSTER', { distance: d, weaponType: 'melee', style: pickDagger ? 'dagger' : 'sword' });
   } else {
     notifyHost('ATTACK_SWING', { x: state.player.x, z: state.player.z, weaponType: 'melee' });
   }
-  return meleeKey || 'PROCEDURAL_MELEE';
+  return null;
 }
 
-function triggerAriseSequence(durationOverride = null) {
+function triggerRespawnSequence() {
   state.player.isDead = false;
   state.player.posture = 'STAND';
   state.player.hitReactTimer = 0;
-  resetHeroPoseState({ resetBones: true });
+  resetHeroPoseState();
   notifyHost('POSTURE_CHANGED', { posture: 'STAND' });
-  const ariseKey = findAnimKeyByKeywords(['arise', 'stand_up', 'spawn']);
-  if (ariseKey) {
-    const clipEntry = heroActionList.find((a) => a.name === ariseKey);
-    const clipDur = durationOverride || (clipEntry && clipEntry.duration ? clipEntry.duration : 1.83);
-    state.player.ariseTimer = clipDur;
-    playHeroAnimation(ariseKey, 0.15, true, 1.0);
-    return ariseKey;
-  }
   return null;
 }
 
@@ -1842,45 +1644,23 @@ function triggerDeadSequence() {
   state.aimHoldTimer = 0;
   state.aimBlendWeight = 0;
   for (const flash of weaponMuzzleFlashes) flash.visible = false;
-  const deadKey = findAnimKeyByKeywords(['death_kneel_right', 'kneeling_death', 'dead', 'death', 'die', 'ko']);
-  if (deadKey) {
-    playHeroAnimation(deadKey, 0.15, true, 1.0);
-  }
-  return deadKey;
+  return null;
 }
 
-function triggerEmoteSequence(durationSec = 2.6) {
-  if (state.player.isDead) return null;
-  state.player.emoteTimer = Math.max(0.8, Number(durationSec) || 2.6);
-  const emoteKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'emote', 'clap', 'brag']);
-  if (emoteKey) {
-    playHeroAnimation(emoteKey, 0.18, false, 1.0);
-  }
-  return emoteKey;
+function triggerEmoteSequence() {
+  return null;
 }
 
 function triggerSabotageState(durationSec = 6.0) {
   if (state.player.isDead) return null;
   state.player.sabotageTimer = Math.max(state.player.sabotageTimer, Number(durationSec) || 6.0);
-  const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
-  if (unsteadyKey) {
-    playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
-  }
-  return unsteadyKey;
+  return null;
 }
 
-function triggerWinnerCelebration(durationSec = 6.0) {
-  state.celebrationActive = true;
-  state.celebrationTimer = Math.max(2.0, Number(durationSec) || 6.0);
-  if (spectatorAction) {
-    spectatorAction.setEffectiveTimeScale(1.15);
-    spectatorAction.play();
-  }
-  return {
-    spectatorReady: state.spectatorReady,
-    clip: state.spectatorClip,
-    duration: state.celebrationTimer,
-  };
+function triggerWinnerCelebration() {
+  state.celebrationActive = false;
+  state.celebrationTimer = 0;
+  return { spectatorReady: false, clip: null, duration: 0 };
 }
 
 function handleGameEvent(eventName, payload) {
@@ -1912,193 +1692,29 @@ function handleGameEvent(eventName, payload) {
   if (evt === 'MELEE' || evt === 'MELEE_SLASH') {
     return { animation: triggerMeleeSequence(payload && payload.style ? payload.style : 'auto') };
   }
-  if (evt === 'PLAYER_HIT' || evt === 'HIT_REACT') {
+  if (evt === 'PLAYER_HIT') {
     return { animation: triggerHitReactSequence(payload && payload.damage ? payload.damage : 10) };
   }
   if (evt === 'SABOTAGE' || evt === 'LOW_HP' || evt === 'INJURED') {
     return { animation: triggerSabotageState(payload && payload.duration ? payload.duration : 6.0) };
   }
-  if (evt === 'EMOTE' || evt === 'BOXING' || evt === 'BOXING_PRACTICE') {
-    return { animation: triggerEmoteSequence(payload && payload.duration ? payload.duration : 2.6) };
+  if (evt === 'EMOTE') {
+    return { animation: triggerEmoteSequence() };
   }
   if (evt === 'SPECIAL_SKILL' || evt === 'GIFT_ATTACK') {
     window.DenzArena.triggerSkill();
-    return { animation: state.activeAnimName };
+    return { animation: null };
   }
-  if (evt === 'WINNER_CELEBRATION' || evt === 'VICTORY' || evt === 'SPECTATOR_CHEER') {
-    return triggerWinnerCelebration(payload && payload.duration ? payload.duration : 6.0);
+  if (evt === 'WINNER_CELEBRATION' || evt === 'SPECTATOR_CHEER') {
+    return triggerWinnerCelebration();
   }
   if (evt === 'PLAYER_DEAD' || evt === 'DEAD' || evt === 'KO') {
     return { animation: triggerDeadSequence() };
   }
-  if (evt === 'ARISE' || evt === 'RESPAWN' || evt === 'REVIVE') {
-    return { animation: triggerAriseSequence() };
+  if (evt === 'RESPAWN' || evt === 'REVIVE') {
+    return { animation: triggerRespawnSequence() };
   }
   return getWeaponInfo();
-}
-
-function playHeroAnimation(nameOrIndex, fadeSec = 0.2, loopOnce = false, timeScale = 1.0) {
-  if (!heroMixer || !heroActions.size) return null;
-
-  let clipKey = null;
-  if (typeof nameOrIndex === 'number' && Number.isInteger(nameOrIndex)) {
-    const entry = heroActionList[nameOrIndex];
-    if (entry) clipKey = entry.name;
-  } else {
-    clipKey = Array.from(heroActions.keys()).find(
-      (k) => k.toLowerCase() === String(nameOrIndex).toLowerCase()
-    );
-  }
-
-  const targetScale = Math.max(0.1, Number(timeScale) || 1.0);
-  if (!clipKey) return state.activeAnimName;
-
-  if (
-    state.weaponVisible &&
-    state.weaponType !== 'none' &&
-    state.player.fireTimer > 0 &&
-    state.player.meleeTimer <= 0 &&
-    MELEE_CLIP_PATTERN.test(clipKey)
-  ) {
-    if (!state.firearmGuardLoggedFor.has(`${state.weaponType}:${clipKey}`)) {
-      state.firearmGuardLoggedFor.add(`${state.weaponType}:${clipKey}`);
-      console.log(`[DenzThreePOC][FirearmGuard] Blocked melee clip "${clipKey}" during active firearm "${state.weaponType}" fire.`);
-    }
-    return state.activeAnimName;
-  }
-
-  const nextAction = heroActions.get(clipKey);
-  if (!nextAction) return null;
-
-  // Looping locomotion/idle clips stay continuous; one-shot clips (fire/reload/hit/grenade/melee) restart cleanly.
-  if (!loopOnce && state.activeAnimName === clipKey && activeHeroAction === nextAction) {
-    nextAction.setEffectiveTimeScale(targetScale);
-    return state.activeAnimName;
-  }
-
-  const smoothFade = Math.max(0.08, Math.min(0.25, Number(fadeSec) || 0.2));
-  const resolvePoseStanceGroup = (name) => {
-    const lower = String(name || '').toLowerCase();
-    if (/prone|crawl/.test(lower)) return 'PRONE';
-    if (/kneel_aim|aim_walk|crouch/.test(lower)) return 'CROUCH';
-    if (/death|dead|ko/.test(lower)) return 'DEATH';
-    if (/hit_react|gut_punch/.test(lower)) return 'HIT';
-    return 'OTHER';
-  };
-  const nextGroup = resolvePoseStanceGroup(clipKey);
-  const clipLower = String(clipKey || '').toLowerCase();
-  const isEmbeddedStandingClip = /^(idle|walking|running|attack|boxing_practice|unsteady_walk|arise)$/.test(clipLower);
-
-  // Hard guard: prevent embedded standing clips (Idle/Walking/Running/Attack) from overwriting active PRONE/CROUCH/HIT_REACT/DEATH
-  if (state.player.isDead && nextGroup !== 'DEATH') {
-    return state.activeAnimName;
-  }
-  if (!state.player.isDead && state.player.hitReactTimer > 0 && isEmbeddedStandingClip && nextGroup !== 'HIT') {
-    return state.activeAnimName;
-  }
-  if (!state.player.isDead && state.player.posture === 'PRONE' && state.player.grenadeTimer <= 0 && state.player.hitReactTimer <= 0 && isEmbeddedStandingClip) {
-    return state.activeAnimName;
-  }
-  if (!state.player.isDead && state.player.posture === 'CROUCH' && state.player.grenadeTimer <= 0 && state.player.hitReactTimer <= 0 && isEmbeddedStandingClip) {
-    return state.activeAnimName;
-  }
-
-  const prevGroup = resolvePoseStanceGroup(state.activeAnimName);
-  const enteringNewClip = activeHeroAction && activeHeroAction !== nextAction;
-  const switchingOutOfSpecialStance =
-    (prevGroup !== 'OTHER' && prevGroup !== nextGroup) ||
-    (nextGroup !== 'OTHER' && prevGroup !== nextGroup);
-  if (enteringNewClip) {
-    resetHeroPoseState({ resetBones: switchingOutOfSpecialStance });
-  }
-  nextAction.reset();
-  nextAction.enabled = true;
-  nextAction.paused = false;
-  nextAction.setEffectiveWeight(1);
-  nextAction.setEffectiveTimeScale(targetScale);
-
-  if (loopOnce) {
-    nextAction.setLoop(THREE.LoopOnce, 1);
-    nextAction.clampWhenFinished = true;
-  } else {
-    nextAction.setLoop(THREE.LoopRepeat, Infinity);
-    nextAction.clampWhenFinished = false;
-  }
-
-  nextAction.play();
-  if (activeHeroAction && activeHeroAction !== nextAction) {
-    if (switchingOutOfSpecialStance) {
-      // Hard cut when switching into/out of PRONE/CROUCH/HIT_REACT/DEATH so embedded clips never ghost-blend
-      activeHeroAction.setEffectiveWeight(0);
-      activeHeroAction.stop();
-      nextAction.fadeIn(Math.min(0.10, smoothFade));
-    } else {
-      activeHeroAction.crossFadeTo(nextAction, smoothFade, false);
-    }
-  } else {
-    nextAction.fadeIn(smoothFade);
-  }
-
-  activeHeroAction = nextAction;
-  state.activeAnimName = clipKey;
-  state.appliedClipName = clipKey;
-  state.activeAnimIndex = heroActionList.findIndex((a) => a.name === clipKey);
-  return clipKey;
-}
-
-function resolveDefaultIdleAnimationName() {
-  if (heroActions.has('Idle')) return 'Idle';
-  if (heroActions.has('Brag_n_Claps_Clean')) return 'Brag_n_Claps_Clean';
-  if (heroActionList.length > 0) return heroActionList[0].name;
-  const firstKey = heroActions.keys().next();
-  return firstKey && !firstKey.done ? firstKey.value : null;
-}
-
-function findAnimKeyByKeywords(keywords) {
-  const keys = Array.from(heroActions.keys());
-  for (const kw of keywords) {
-    const exact = keys.find((k) => k.toLowerCase() === kw);
-    if (exact) return exact;
-    const partial = keys.find((k) => k.toLowerCase().includes(kw));
-    if (partial) return partial;
-  }
-  return null;
-}
-
-function registerHeroAnimationClips(clips, sourceLabel) {
-  if (!heroMixer || !Array.isArray(clips) || clips.length === 0) return 0;
-  let added = 0;
-  for (let i = 0; i < clips.length; i++) {
-    const clip = clips[i];
-    if (!clip) continue;
-    const clipName = clip.name && clip.name.trim() ? clip.name.trim() : `Anim_${heroActionList.length}`;
-    const action = heroMixer.clipAction(clip);
-    heroActions.set(clipName, action);
-
-    const existingListIdx = heroActionList.findIndex((a) => a.name === clipName);
-    if (existingListIdx >= 0) {
-      heroActionList[existingListIdx] = { name: clipName, action, duration: clip.duration };
-    } else {
-      heroActionList.push({ name: clipName, action, duration: clip.duration });
-    }
-
-    const existingIdx = state.heroAnimations.findIndex((a) => a.name === clipName);
-    const summary = {
-      index: heroActionList.findIndex((a) => a.name === clipName),
-      name: clipName,
-      duration: Number(clip.duration.toFixed(2)),
-      tracks: Array.isArray(clip.tracks) ? clip.tracks.length : 0,
-      source: sourceLabel,
-    };
-    if (existingIdx >= 0) {
-      state.heroAnimations[existingIdx] = summary;
-    } else {
-      state.heroAnimations.push(summary);
-    }
-    added++;
-    console.log(`[DenzThreePOC][Clip #${summary.index}] "${clipName}" | ${summary.duration}s | ${summary.tracks} tracks`);
-  }
-  return added;
 }
 
 function applyQuality(q) {
@@ -2172,11 +1788,6 @@ function sanitizeHeroGlbFileName(rawName) {
 function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 'soldier_sf', modelRole = 'PRIMARY_SOLDIER_SF') {
   weaponLoadToken++;
   clearActiveGlbWeapon();
-  if (heroMixer) {
-    try { heroMixer.stopAllAction(); } catch (e) {}
-    try { heroMixer.uncacheRoot(heroRoot); } catch (e) {}
-    heroMixer = null;
-  }
   weaponMeshes.clear();
   weaponMuzzleFlashes.length = 0;
   weaponPivot = null;
@@ -2276,43 +1887,16 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   );
   console.log(`[DenzThreePOC][HeroBones] Total=${bones.length}${bones.length ? ': ' + bones.map((b) => b.name).join(', ') : ' (STATIC MESH - NO SKELETON)'}`);
 
-  heroBindRig = captureTargetBindRig(heroRoot, bones);
-  heroMixer = new THREE.AnimationMixer(heroRoot);
-  heroMixer.addEventListener('finished', (event) => {
-    const finishedName = event?.action?.getClip?.()?.name || '';
-    if (finishedName.toLowerCase() === 'arise') {
-      state.player.ariseTimer = 0;
-      if (!state.player.isDead) {
-        const idleKey = findAnimKeyByKeywords(['idle']) || resolveDefaultIdleAnimationName();
-        if (idleKey) playHeroAnimation(idleKey, 0.2, false, 1.0);
-      }
-    }
-  });
-  heroActions.clear();
-  heroActionList.length = 0;
+  // Strip all embedded player/character animations (zero player AnimationMixer or clip fallback)
+  gltf.animations = [];
+  heroAnimations.length = 0;
   state.heroAnimations = [];
   state.loadedExternalClips = {};
   state.failedExternalClips = {};
   state.activeAnimName = null;
+  state.appliedClipName = null;
   state.activeAnimIndex = -1;
-  activeHeroAction = null;
   state.proceduralMotionActive = false;
-
-  if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
-    registerHeroAnimationClips(gltf.animations, sourceUrl);
-    const spawnClip = triggerAriseSequence();
-    if (!spawnClip) {
-      const defaultName = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
-      if (defaultName) playHeroAnimation(defaultName, 0.2, false, 1.0);
-    }
-    console.log('[DenzThreePOC][HeroAnimations]', JSON.stringify(state.heroAnimations));
-  } else if (bones.length === 0) {
-    state.proceduralMotionActive = true;
-    state.activeAnimName = 'ProceduralLocomotion';
-    console.log('[DenzThreePOC][HeroAnimations] 0 embedded clips & 0 bones (static mesh); procedural idle/walk/attack/jump enabled.');
-  } else {
-    console.log(`[DenzThreePOC][HeroAnimations] 0 embedded clips in ${modelLabel}.glb; loading external clip(s)...`);
-  }
 
   const rightHandBone = bones.length > 0 ? findRightHandBone(heroRoot, bones) : null;
   heroRightHandBone = rightHandBone;
@@ -2321,7 +1905,7 @@ function mountLoadedHeroGlb(gltf, sourceUrl, byteLength, loadMs, modelLabel = 's
   heroRightForeArmBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:RightForeArm', 'RightForeArm', 'RightLowerArm']) : null;
   heroHeadBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:Head', 'Head', 'head']) : null;
   heroHipsBone = bones.length > 0 ? findArmBone(bones, ['mixamorig:Hips', 'Hips', 'pelvis']) : null;
-  logActiveGlbDiagnosticsOnce(modelLabel, bones, state.heroAnimations);
+  logActiveGlbDiagnosticsOnce(modelLabel, bones);
   weaponSocketRight = new THREE.Group();
   weaponSocketRight.name = 'weaponSocketRight';
   const invScale = heroRoot.scale.x > 0.0001 ? (1.0 / heroRoot.scale.x) : 1.0;
@@ -2440,11 +2024,19 @@ try {
   grenadeSystem = createGrenadeSystem(scene, {
     onExplode: (blast) => {
       state.cameraShake = Math.max(state.cameraShake, 0.95);
+      let hitMonster = false;
+      let aoeDamage = 0;
+      if (monsterController && typeof monsterController.onGrenadeExplosion === 'function') {
+        hitMonster = monsterController.onGrenadeExplosion(blast);
+        aoeDamage = hitMonster ? blast.baseDamage : 0;
+      }
       const mState = monsterController ? monsterController.state : state.monster;
       const dist = Math.hypot(blast.x - mState.x, blast.z - mState.z);
-      const hitMonster = dist <= blast.radius;
-      const falloff = hitMonster ? Math.max(0.35, 1 - dist / blast.radius) : 0;
-      const aoeDamage = hitMonster ? Math.round(blast.baseDamage * falloff) : 0;
+      if (!hitMonster) {
+        hitMonster = dist <= blast.radius;
+        const falloff = hitMonster ? Math.max(0.35, 1 - dist / blast.radius) : 0;
+        aoeDamage = hitMonster ? Math.round(blast.baseDamage * falloff) : 0;
+      }
       if (hitMonster && monsterController) {
         monsterController.flashHit(0.35);
       }
@@ -2469,6 +2061,7 @@ try {
     },
     onClawHit: (hit) => {
       if (state.player.isDead) return;
+      if (monsterController && typeof monsterController.isDamageFrozen === 'function' && monsterController.isDamageFrozen()) return;
       const blocked = state.player.defendTimer > 0;
       const actualDamage = blocked ? Math.max(2, Math.round((hit.damage || 12) * 0.25)) : (hit.damage || 12);
       if (!blocked) {
@@ -2482,6 +2075,9 @@ try {
     },
     onStatus: (statusInfo) => {
       notifyHost('MONSTER_RIG_STATUS', statusInfo);
+    },
+    onTacticalUpdate: (tacticalInfo) => {
+      notifyHost('TACTICAL_STAGE_UPDATE', tacticalInfo);
     },
   });
   monsterMesh = monsterController.root;
@@ -2539,153 +2135,6 @@ try {
     mysticForestEnv = null;
   }
 
-  async function loadSinglePlayerActionClip(spec) {
-    if (!heroMixer || !heroRoot || !state.heroHasRig || !spec) return false;
-    if (state.loadedExternalClips[spec.key] || state.failedExternalClips[spec.key]) {
-      return !!state.loadedExternalClips[spec.key];
-    }
-    const url = `${MODELS_BASE_URL}${spec.file}`;
-    try {
-      const res = await fetch(url, { cache: 'no-cache' });
-      if (!res || !res.ok) {
-        throw new Error(`HTTP ${res ? res.status : 'NET'}`);
-      }
-      const buffer = await res.arrayBuffer();
-      if (!buffer || buffer.byteLength < 16) {
-        throw new Error('Buffer GLB kosong');
-      }
-      return await new Promise((resolve) => {
-        loader.parse(
-          buffer.slice(0),
-          '',
-          (animGltf) => {
-            try {
-              const retargeted = heroBindRig
-                ? retargetClipToTargetRig(animGltf, heroBindRig, spec.key, { stripRootXZ: true })
-                : selectPrimaryActionClip(animGltf.animations);
-              if (!retargeted) {
-                throw new Error('Clip animasi tidak tersedia atau gagal retarget');
-              }
-              retargeted.name = spec.key;
-              registerHeroAnimationClips([retargeted], url);
-              state.loadedExternalClips[spec.key] = {
-                file: spec.file,
-                duration: Number(retargeted.duration.toFixed(2)),
-                sourceClip: retargeted.userData?.sourceClipName || retargeted.name,
-              };
-              resolve(true);
-            } catch (retargetErr) {
-              console.warn(`[DenzThreePOC][ClipFallback] Retarget gagal untuk ${spec.file}:`, retargetErr);
-              state.failedExternalClips[spec.key] = retargetErr.message || String(retargetErr);
-              resolve(false);
-            } finally {
-              disposeObject3D(animGltf.scene);
-            }
-          },
-          (parseErr) => {
-            console.warn(`[DenzThreePOC][ClipFallback] GLTFLoader parse gagal untuk ${spec.file}:`, parseErr);
-            state.failedExternalClips[spec.key] = parseErr?.message || String(parseErr);
-            resolve(false);
-          }
-        );
-      });
-    } catch (err) {
-      console.warn(`[DenzThreePOC][ClipFallback] Gagal memuat ${url}; fallback aman aktif:`, err);
-      state.failedExternalClips[spec.key] = err?.message || String(err);
-      return false;
-    }
-  }
-
-  async function loadAllPlayerActionClipsBatched() {
-    if (!heroMixer || !heroRoot || !state.heroHasRig) return;
-    const sorted = PLAYER_ACTION_CLIP_FILES.slice().sort((a, b) => a.priority - b.priority);
-    const batchSize = 3;
-    for (let i = 0; i < sorted.length; i += batchSize) {
-      const batch = sorted.slice(i, i + batchSize);
-      await Promise.all(batch.map((spec) => loadSinglePlayerActionClip(spec)));
-    }
-    const loadedCount = Object.keys(state.loadedExternalClips).length;
-    console.log(`[DenzThreePOC][ActionClips] Selesai memuat ${loadedCount}/${PLAYER_ACTION_CLIP_FILES.length} action clips dari models/*.glb`);
-    notifyHost('DIAG', {
-      message: `Action clips siap: ${loadedCount}/${PLAYER_ACTION_CLIP_FILES.length} klip dimuat`,
-      error: false,
-    });
-    logActiveGlbDiagnosticsOnce(state.heroModelLabel || 'hero_glb', state.heroBones, state.heroAnimations);
-  }
-
-  async function loadExternalHeroAnimationClips() {
-    if (!heroMixer || !heroRoot || !state.heroHasRig) return;
-    for (const source of HERO_ANIM_CLIP_SOURCES) {
-      const foundClipGlb = await fetchFirstAvailableBuffer(source.urls, source.preferredName);
-      if (!foundClipGlb) {
-        console.warn(`[DenzThreePOC][HeroAnimations] File animasi tidak ditemukan untuk ${source.preferredName}`);
-        continue;
-      }
-      await new Promise((resolve) => {
-        loader.parse(
-          foundClipGlb.buffer,
-          '',
-          (animGltf) => {
-            const count = registerHeroAnimationClips(animGltf.animations, foundClipGlb.url);
-            if (count > 0) {
-              const targetName = heroActions.has(source.preferredName)
-                ? source.preferredName
-                : (findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName());
-              if (targetName) {
-                playHeroAnimation(targetName, 0.15, false);
-              }
-            }
-            resolve();
-          },
-          (err) => {
-            console.warn('[DenzThreePOC][HeroAnimations] Gagal parse animasi:', foundClipGlb.url, err);
-            resolve();
-          }
-        );
-      });
-    }
-    await loadConfiguredWeaponAnimationClips();
-    await loadAllPlayerActionClipsBatched();
-  }
-
-  async function loadConfiguredWeaponAnimationClips() {
-    if (!heroMixer || !heroRoot || !state.heroHasRig) return;
-    for (const [weaponKey, cfg] of Object.entries(WEAPON_ANIM_CONFIG)) {
-      if (!cfg || !cfg.clipUrl) continue;
-      const matchingSpec = PLAYER_ACTION_CLIP_FILES.find((s) => `${MODELS_BASE_URL}${s.file}` === cfg.clipUrl);
-      if (matchingSpec) {
-        await loadSinglePlayerActionClip(matchingSpec);
-        continue;
-      }
-      const foundClip = await fetchFirstAvailableBuffer([cfg.clipUrl], `weapon_anim_${weaponKey}`);
-      if (!foundClip) {
-        console.warn(`[DenzThreePOC][WeaponAnim] Clip eksternal belum ditemukan untuk ${weaponKey}: ${cfg.clipUrl}`);
-        continue;
-      }
-      await new Promise((resolve) => {
-        loader.parse(
-          foundClip.buffer,
-          '',
-          (animGltf) => {
-            const retargeted = heroBindRig
-              ? retargetClipToTargetRig(animGltf, heroBindRig, cfg.clipName || `${weaponKey}_fire`)
-              : selectPrimaryActionClip(animGltf.animations);
-            const count = retargeted ? registerHeroAnimationClips([retargeted], foundClip.url) : 0;
-            if (count > 0 && !cfg.clipName && retargeted?.name) {
-              cfg.clipName = retargeted.name;
-            }
-            disposeObject3D(animGltf.scene);
-            resolve();
-          },
-          (err) => {
-            console.warn(`[DenzThreePOC][WeaponAnim] Gagal parse clip ${weaponKey}:`, err);
-            resolve();
-          }
-        );
-      });
-    }
-  }
-
   function parseHeroCandidate(candidate, startTs) {
     const swapToken = typeof candidate.swapToken === 'number' ? candidate.swapToken : heroSwapRequestId;
     loader.parse(
@@ -2704,13 +2153,6 @@ try {
           candidate.modelLabel,
           candidate.role
         );
-        if (state.heroHasRig) {
-          if (state.heroAnimations.length === 0) {
-            loadExternalHeroAnimationClips();
-          } else {
-            loadConfiguredWeaponAnimationClips().then(() => loadAllPlayerActionClipsBatched());
-          }
-        }
       },
       async (err) => {
         if (swapToken !== heroSwapRequestId) return;
@@ -2729,67 +2171,6 @@ try {
     );
   }
 
-  async function loadSpectatorCelebrationAvatar() {
-    if (!ENABLE_BACKGROUND_SPECTATOR) return;
-    const celebSource = HERO_ANIM_CLIP_SOURCES[0];
-    if (!celebSource) return;
-    const found = await fetchFirstAvailableBuffer(celebSource.urls, 'avatar_brag_claps');
-    if (!found) return;
-    loader.parse(
-      found.buffer,
-      '',
-      (gltf) => {
-        if (!gltf || !gltf.scene) return;
-        if (spectatorGroup) scene.remove(spectatorGroup);
-        spectatorGroup = new THREE.Group();
-        spectatorGroup.name = 'SpectatorCelebrationGroup';
-
-        const model = gltf.scene;
-        model.name = 'AvatarBragClapsSpectator';
-        model.traverse((child) => {
-          if (child.isMesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-            child.frustumCulled = false;
-          }
-        });
-        model.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(model);
-        const sz = new THREE.Vector3();
-        box.getSize(sz);
-        if (sz.y > 0.01) {
-          model.scale.multiplyScalar(1.76 / sz.y);
-        }
-        model.updateMatrixWorld(true);
-        const scaledBox = new THREE.Box3().setFromObject(model);
-        model.position.y -= scaledBox.min.y;
-
-        const specY = mysticForestEnv ? mysticForestEnv.getGroundY(-5.0, -4.6) : 0;
-        spectatorGroup.add(model);
-        spectatorGroup.position.set(-5.0, specY, -4.6);
-        spectatorGroup.lookAt(0, specY, 0);
-        spectatorGroup.rotation.x = 0;
-        spectatorGroup.rotation.z = 0;
-        scene.add(spectatorGroup);
-
-        spectatorMixer = new THREE.AnimationMixer(model);
-        const clips = Array.isArray(gltf.animations) ? gltf.animations : [];
-        const clapClip = clips.find((c) => c.name === 'Brag_n_Claps_Clean') || clips[0] || null;
-        if (clapClip) {
-          spectatorAction = spectatorMixer.clipAction(clapClip);
-          spectatorAction.setLoop(THREE.LoopRepeat, Infinity);
-          spectatorAction.play();
-          state.spectatorClip = clapClip.name;
-        }
-        state.spectatorReady = true;
-        console.log(`[DenzThreePOC][Spectator] Loaded avatar_brag_claps.glb -> clip "${state.spectatorClip}"`);
-      },
-      (err) => {
-        console.warn('[DenzThreePOC][Spectator] Gagal parse avatar_brag_claps.glb:', err);
-      }
-    );
-  }
-
   (async () => {
     const startTs = performance.now();
     const found = await fetchFirstAvailableHeroGlb();
@@ -2802,9 +2183,6 @@ try {
       return;
     }
     parseHeroCandidate(found, startTs);
-    if (ENABLE_BACKGROUND_SPECTATOR) {
-      loadSpectatorCelebrationAvatar();
-    }
   })();
 
   let activePointer = null;
@@ -2918,31 +2296,38 @@ try {
         weaponVisible: state.weaponVisible,
         posture: state.player.posture,
         ammo: getAmmoState(),
-        animations: state.heroAnimations,
-        loadedActionClips: { ...state.loadedExternalClips },
-        failedActionClips: { ...state.failedExternalClips },
+        animations: [],
+        loadedActionClips: {},
+        failedActionClips: {},
         animationMapping: ANIMATION_EVENT_MAP,
-        activeAnimation: state.activeAnimName,
-        appliedClipName: state.appliedClipName,
+        monsterAnimStates: MONSTER_ANIM_STATES,
+        activeAnimation: null,
+        appliedClipName: null,
         requestedStance: state.requestedStance,
-        poseFallbackUsed: state.poseFallbackUsed,
-        activeAnimIndex: state.activeAnimIndex,
-        proceduralMotion: state.proceduralMotionActive,
-        spectatorReady: state.spectatorReady,
-        spectatorClip: state.spectatorClip,
-        celebrationActive: state.celebrationActive,
+        poseFallbackUsed: false,
+        activeAnimIndex: -1,
+        proceduralMotion: false,
+        spectatorReady: false,
+        spectatorClip: null,
+        celebrationActive: false,
       };
     },
     getAnimationMapping() {
       return { ...ANIMATION_EVENT_MAP };
     },
+    getMonsterAnimationStates() {
+      return {
+        zombie: [...MONSTER_ANIM_STATES.ZOMBIE],
+        boss: [...MONSTER_ANIM_STATES.BOSS],
+      };
+    },
     getWeaponAnimConfig() {
-      return JSON.parse(JSON.stringify(WEAPON_ANIM_CONFIG));
+      return {};
     },
     getLoadedActionClips() {
       return {
-        loaded: { ...state.loadedExternalClips },
-        failed: { ...state.failedExternalClips },
+        loaded: {},
+        failed: {},
       };
     },
     getAmmoState() {
@@ -2973,14 +2358,8 @@ try {
         fallbackUsed: true,
       };
     },
-    registerWeaponAnimationOverride(weaponType, overrides) {
-      const key = normalizeWeaponType(weaponType);
-      if (!WEAPON_ANIM_CONFIG[key] || !overrides || typeof overrides !== 'object') return null;
-      Object.assign(WEAPON_ANIM_CONFIG[key], overrides);
-      if (overrides.clipUrl) {
-        loadConfiguredWeaponAnimationClips();
-      }
-      return { ...WEAPON_ANIM_CONFIG[key] };
+    registerWeaponAnimationOverride() {
+      return null;
     },
     dumpGlbStructure() {
       const diag = buildGlbDiagnostics();
@@ -3057,25 +2436,16 @@ try {
       return triggerDeadSequence();
     },
     triggerRevive() {
-      return triggerAriseSequence();
+      return triggerRespawnSequence();
     },
-    playAnimation(name, loopOnce = false, timeScale = 1.0) {
-      playHeroAnimation(name, 0.2, !!loopOnce, Number(timeScale) || 1.0);
-      return state.activeAnimName;
+    playAnimation() {
+      return null;
     },
-    playAnimationByIndex(index, loopOnce = false, timeScale = 1.0) {
-      playHeroAnimation(Number(index), 0.2, !!loopOnce, Number(timeScale) || 1.0);
-      return state.activeAnimName;
+    playAnimationByIndex() {
+      return null;
     },
     nextAnimation() {
-      if (!heroActionList.length) return null;
-      const nextIdx = (state.activeAnimIndex + 1) % heroActionList.length;
-      const clipName = heroActionList[nextIdx]?.name || '';
-      const isRun = clipName.toLowerCase() === 'running';
-      const isAtk = clipName.toLowerCase() === 'attack';
-      const scale = isAtk ? 1.6 : (isRun ? 1.15 : 1.0);
-      playHeroAnimation(nextIdx, 0.2, false, scale);
-      return state.activeAnimName;
+      return null;
     },
     setJoystick(x, y) {
       state.joyX = Math.max(-1, Math.min(1, Number(x) || 0));
@@ -3089,6 +2459,24 @@ try {
     },
     setGraphicsQuality(q) {
       applyQuality(q);
+      if (monsterController && typeof monsterController.setGraphicsQuality === 'function') {
+        monsterController.setGraphicsQuality(q);
+      }
+    },
+    getTacticalStageStatus() {
+      return monsterController && typeof monsterController.getStatus === 'function'
+        ? monsterController.getStatus()
+        : null;
+    },
+    solveGate() {
+      if (monsterController && typeof monsterController.solveCurrentGate === 'function') {
+        monsterController.solveCurrentGate();
+      }
+    },
+    resetToStage1(reason = 'USER_MANUAL_RESET') {
+      if (monsterController && typeof monsterController.resetToStage1 === 'function') {
+        monsterController.resetToStage1(reason);
+      }
     },
     setAudio() {},
     setPlayerConfig(name, gender, accentHex, modelFileName, fallbackModelFileName) {
@@ -3117,6 +2505,7 @@ try {
 
       const mySwapToken = ++heroSwapRequestId;
       pendingHeroModelFile = targetLower;
+      state.loadedExternalClips = {};
       const startTs = performance.now();
 
       fetchFirstAvailableBuffer(candidates, `hero_swap_${primaryFile}`).then((found) => {
@@ -3148,8 +2537,6 @@ try {
       const groundY = mysticForestEnv ? mysticForestEnv.getGroundY(state.player.x, state.player.z) : 0;
       if ((state.player.y - groundY) <= 0.08) {
         state.player.vy = 7.4;
-        const jumpKey = findAnimKeyByKeywords(['jump', 'leap', 'hop', 'rifle_run', 'running']);
-        if (jumpKey) playHeroAnimation(jumpKey, 0.15, true, 1.15);
       }
     },
     triggerAttack() {
@@ -3165,15 +2552,13 @@ try {
           ammoSlot.current = Math.max(0, ammoSlot.current - 1);
           notifyAmmoState();
         }
-        // Dedicated firearm FIRE state — never play wide melee sword-swing clips on rifles/pistols/shotguns.
         state.player.fireTimer = 0.28;
         state.aimHoldTimer = 1.45;
         state.player.attackTimer = 0;
 
-        playWeaponFireAnimation(state.weaponType);
         triggerMuzzleFlashAndRecoil();
 
-        const cfg = getWeaponAnimConfig(state.weaponType);
+        const cfg = getWeaponBallistics(state.weaponType);
         const range = cfg ? cfg.hitRange : 9.0;
         const mPos = monsterController ? monsterController.state : state.monster;
         const d = Math.hypot(state.player.x - mPos.x, state.player.z - mPos.z);
@@ -3191,23 +2576,27 @@ try {
     triggerSkill() {
       if (state.player.isDead) return;
       state.player.skillTimer = 0.85;
-      const skillKey = findAnimKeyByKeywords(['skill_03', 'skill', 'nova', 'special', 'attack']);
-      if (skillKey) playHeroAnimation(skillKey, 0.15, true, 1.0);
       triggerMuzzleFlashAndRecoil();
+      let novaHandled = false;
+      if (monsterController && typeof monsterController.onNovaSkill === 'function') {
+        novaHandled = monsterController.onNovaSkill(state.player, 10.5, 75);
+      }
       const mPos = monsterController ? monsterController.state : state.monster;
       const d = Math.hypot(state.player.x - mPos.x, state.player.z - mPos.z);
-      if (d < 10.5 && monsterController) {
+      if ((novaHandled || d < 10.5) && monsterController) {
         monsterController.flashHit(0.32);
       }
-      notifyHost('SKILL_NOVA', { hitMonster: d < 10.5, weaponType: state.weaponType });
+      notifyHost('SKILL_NOVA', { hitMonster: novaHandled || d < 10.5, weaponType: state.weaponType });
     },
     triggerDefend() {
       if (state.player.isDead) return;
       state.player.defendTimer = 1.2;
-      const defKey = findAnimKeyByKeywords(['boxing_practice', 'boxing', 'defend', 'block', 'shield', 'guard']);
-      if (defKey) playHeroAnimation(defKey, 0.18, false, 1.0);
     },
     triggerInteract() {
+      if (monsterController && typeof monsterController.handleInteract === 'function') {
+        const handled = monsterController.handleInteract(state.player);
+        if (handled) return;
+      }
       notifyHost('EXPLORE_RUINS', { x: state.player.x, z: state.player.z });
     },
     syncWorldState(jsonStr) {
@@ -3243,7 +2632,7 @@ try {
           if (w.hp <= 0 && !state.player.isDead) {
             triggerDeadSequence();
           } else if (prevHp <= 0 && w.hp > 0 && state.player.isDead) {
-            triggerAriseSequence();
+            triggerRespawnSequence();
           } else if (w.hp < prevHp && w.hp > 0 && state.player.defendTimer <= 0) {
             triggerHitReactSequence(prevHp - w.hp);
           }
@@ -3263,14 +2652,6 @@ try {
   const _wpPlayerQ = new THREE.Quaternion();
   const _wpRecoilEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const _wpRecoilQ = new THREE.Quaternion();
-  const _wpAimDir = new THREE.Vector3();
-  const _wpBonePos = new THREE.Vector3();
-  const _wpChildPos = new THREE.Vector3();
-  const _wpCurDir = new THREE.Vector3();
-  const _wpDeltaQ = new THREE.Quaternion();
-  const _wpCurWorldQ = new THREE.Quaternion();
-  const _wpTargetWorldQ = new THREE.Quaternion();
-  const _wpParentWorldQ = new THREE.Quaternion();
 
   let lastTs = performance.now();
   let tick = 0;
@@ -3356,26 +2737,10 @@ try {
 
     if (grenadeSystem) grenadeSystem.update(dt);
     if (monsterController) {
-      monsterController.update(dt, p);
+      monsterController.update(dt, p, mysticForestEnv);
       state.monster.x = monsterController.state.x;
       state.monster.z = monsterController.state.z;
       state.monster.aiState = monsterController.state.aiState;
-      if (mysticForestEnv && monsterController.root) {
-        monsterController.root.position.y = mysticForestEnv.getGroundY(state.monster.x, state.monster.z);
-        monsterController.root.rotation.x = 0;
-        monsterController.root.rotation.z = 0;
-      }
-    }
-
-    if (state.celebrationTimer > 0) {
-      state.celebrationTimer = Math.max(0, state.celebrationTimer - dt);
-      if (state.celebrationTimer <= 0) {
-        state.celebrationActive = false;
-        if (spectatorAction) spectatorAction.setEffectiveTimeScale(1.0);
-      }
-    }
-    if (spectatorMixer) {
-      spectatorMixer.update(dt);
     }
 
     const groundFloorY = mysticForestEnv ? mysticForestEnv.getGroundY(p.x, p.z) : 0;
@@ -3403,296 +2768,20 @@ try {
       heroRoot.rotation.set(0, 0, 0);
     }
 
-    if (heroMixer) {
-      const isRifleGroup = state.weaponVisible && (state.weaponType === 'rifle' || state.weaponType === 'shotgun');
-      if (p.isDead) {
-        const deadKey = findAnimKeyByKeywords(['death_kneel_right', 'kneeling_death', 'dead', 'death', 'die']);
-        if (deadKey) playHeroAnimation(deadKey, 0.15, true, 1.0);
-      } else if (
-        (p.y - groundFloorY) <= 0.06 &&
-        p.ariseTimer <= 0 &&
-        p.hitReactTimer <= 0 &&
-        p.grenadeTimer <= 0 &&
-        p.reloadTimer <= 0 &&
-        p.meleeTimer <= 0 &&
-        p.fireTimer <= 0 &&
-        p.attackTimer <= 0 &&
-        p.skillTimer <= 0 &&
-        p.emoteTimer <= 0 &&
-        p.defendTimer <= 0
-      ) {
-        if (p.posture === 'PRONE') {
-          if (mag > 0.04) {
-            const crawlKey = findAnimKeyByKeywords(['crawl_forward', 'crawl', 'prone_idle']);
-            if (crawlKey) playHeroAnimation(crawlKey, 0.14, false, 1.05);
-          } else {
-            const proneKey = findAnimKeyByKeywords(['prone_idle', 'prone']);
-            if (proneKey) playHeroAnimation(proneKey, 0.16, false, 1.0);
-          }
-        } else if (p.posture === 'CROUCH') {
-          if (mag > 0.04) {
-            const aimWalkKey = findAnimKeyByKeywords(['rifle_aim_walk', 'rifle_kneel_aim', 'kneel']);
-            if (aimWalkKey) playHeroAnimation(aimWalkKey, 0.14, false, 1.0);
-          } else {
-            const kneelKey = findAnimKeyByKeywords(['rifle_kneel_aim', 'kneel']);
-            if (kneelKey) playHeroAnimation(kneelKey, 0.15, false, 1.0);
-          }
-        } else if (isImpaired) {
-          const unsteadyKey = findAnimKeyByKeywords(['unsteady_walk', 'unsteady', 'injured', 'limp']);
-          if (unsteadyKey) playHeroAnimation(unsteadyKey, 0.20, false, 1.0);
-        } else if (mag > 0.6) {
-          const runKey = isRifleGroup
-            ? findAnimKeyByKeywords(['rifle_run', 'running', 'run', 'sprint', 'jog'])
-            : findAnimKeyByKeywords(['running', 'rifle_run', 'run', 'sprint', 'jog']);
-          if (runKey) playHeroAnimation(runKey, 0.16, false, 1.12);
-        } else if (mag > 0.04) {
-          const walkKey = (isRifleGroup && state.aimHoldTimer > 0)
-            ? findAnimKeyByKeywords(['rifle_aim_walk', 'walking', 'walk', 'stride'])
-            : findAnimKeyByKeywords(['walking', 'rifle_aim_walk', 'walk', 'stride', 'move']);
-          if (walkKey) playHeroAnimation(walkKey, 0.16, false, 1.0);
-        } else if (isRifleGroup && state.aimHoldTimer > 0) {
-          const aimIdleKey = findAnimKeyByKeywords(['rifle_kneel_aim', 'idle']);
-          if (aimIdleKey) playHeroAnimation(aimIdleKey, 0.20, false, 1.0);
-        } else if (!state.weaponVisible || state.weaponType === 'none') {
-          const unarmedKey = findAnimKeyByKeywords(['idle', 'boxing_practice', 'boxing']);
-          if (unarmedKey) playHeroAnimation(unarmedKey, 0.20, false, 1.0);
-        } else {
-          const defaultIdle = findAnimKeyByKeywords(['idle', 'stand', 'breath']) || resolveDefaultIdleAnimationName();
-          if (defaultIdle) playHeroAnimation(defaultIdle, 0.22, false, 1.0);
-        }
-      }
-      heroMixer.update(dt);
+    // Player character renders statically (zero AnimationMixer, zero procedural motion/sway/bone-aim).
+    // Only zombie monster & boss monster entities play animations via monsterController.
+    if (heroMotionGroup) {
+      heroMotionGroup.position.set(0, 0, 0);
+      heroMotionGroup.rotation.set(0, 0, 0);
+      heroMotionGroup.scale.set(1, 1, 1);
     }
-
-    if (heroMotionGroup && state.proceduralMotionActive) {
-      state.activePoseMode = 'PROCEDURAL';
-      const tSec = now * 0.001;
-      let targetPosY = p.posture === 'PRONE' ? -0.34 : (p.posture === 'CROUCH' ? -0.22 : 0);
-      let targetPosZ = 0;
-      // Jangan pernah memutar badan hingga terbalik; jaga rotasi X lembut untuk mesh statis
-      let targetRotX = p.posture === 'PRONE' ? 0.24 : 0;
-      let targetRotY = 0;
-      let targetRotZ = 0;
-      let targetScaleY = 1;
-      let targetScaleXZ = 1;
-      let weaponSwingX = 0;
-      let weaponSwingY = 0;
-      let weaponSwingZ = 0;
-
-      const isFirearmActive = state.weaponVisible && state.weaponType !== 'none';
-      if (isFirearmActive && (p.fireTimer > 0 || state.aimHoldTimer > 0)) {
-        // Stable firearm recoil stance — zero horizontal sword-slash swing.
-        const kick = state.recoilAmount;
-        targetPosZ = -kick * 0.055;
-        targetRotX -= kick * 0.06;
-        targetRotY = -0.10;
-        weaponSwingX = -kick * 0.14;
-        weaponSwingY = 0;
-        weaponSwingZ = 0;
-      } else if ((!isFirearmActive && p.attackTimer > 0) || p.meleeTimer > 0 || p.skillTimer > 0) {
-        const totalDur = p.skillTimer > 0 ? 0.65 : 0.45;
-        const rem = p.skillTimer > 0 ? p.skillTimer : (p.meleeTimer > 0 ? p.meleeTimer : p.attackTimer);
-        const prog = Math.max(0, Math.min(1, 1 - rem / totalDur));
-        const swingArc = Math.sin(prog * Math.PI);
-        targetPosZ = swingArc * 0.26;
-        targetPosY += swingArc * 0.06;
-        targetRotX += swingArc * 0.24;
-        targetRotY = Math.sin(prog * Math.PI * 1.4 - 0.5) * 0.58;
-        weaponSwingX = -1.15 * swingArc + 0.35;
-        weaponSwingY = 0.65 * Math.cos(prog * Math.PI);
-        weaponSwingZ = -0.35 * swingArc;
-      } else if (p.defendTimer > 0) {
-        targetScaleY = 0.94;
-        targetScaleXZ = 1.03;
-        targetRotY = -0.36;
-        targetRotX += 0.12;
-        weaponSwingX = -0.75;
-        weaponSwingY = 0.95;
-      } else if ((p.y - groundFloorY) > 0.06 || p.vy > 0) {
-        targetRotX = p.vy >= 0 ? -0.15 : 0.12;
-        targetScaleY = p.vy >= 0 ? 1.04 : 0.97;
-        targetScaleXZ = p.vy >= 0 ? 0.97 : 1.02;
-        weaponSwingX = -0.28;
-      } else if (mag > 0.04) {
-        p.walkPhase += dt * (7.5 + mag * 5.2);
-        const step = Math.sin(p.walkPhase);
-        targetPosY += Math.abs(step) * (0.045 + mag * 0.04);
-        targetRotX += 0.09 + mag * 0.14;
-        targetRotZ = step * (0.04 + mag * 0.035);
-        targetRotY = Math.cos(p.walkPhase) * 0.045;
-        weaponSwingX = step * 0.26;
-        weaponSwingZ = Math.cos(p.walkPhase) * 0.08;
-      } else {
-        const breath = Math.sin(tSec * 2.2);
-        targetScaleY = 1 + breath * 0.012;
-        targetScaleXZ = 1 - breath * 0.004;
-        targetRotZ = Math.sin(tSec * 1.1) * 0.012;
-        targetRotX += Math.cos(tSec * 1.5) * 0.008;
-        weaponSwingX = breath * 0.035;
-      }
-
-      if (p.landSquashTimer > 0) {
-        const sq = Math.sin((p.landSquashTimer / 0.16) * Math.PI);
-        targetScaleY -= sq * 0.08;
-        targetScaleXZ += sq * 0.04;
-      }
-
-      const blend = Math.min(1, dt * 14);
-      heroMotionGroup.position.y += (targetPosY - heroMotionGroup.position.y) * blend;
-      heroMotionGroup.position.z += (targetPosZ - heroMotionGroup.position.z) * blend;
-      heroMotionGroup.rotation.x += (targetRotX - heroMotionGroup.rotation.x) * blend;
-      heroMotionGroup.rotation.y += (targetRotY - heroMotionGroup.rotation.y) * blend;
-      heroMotionGroup.rotation.z += (targetRotZ - heroMotionGroup.rotation.z) * blend;
-      heroMotionGroup.scale.x += (targetScaleXZ - heroMotionGroup.scale.x) * blend;
-      heroMotionGroup.scale.y += (targetScaleY - heroMotionGroup.scale.y) * blend;
-      heroMotionGroup.scale.z += (targetScaleXZ - heroMotionGroup.scale.z) * blend;
-
-      if (weaponSocketRight && state.socketMode === 'STATIC_ANCHOR') {
-        weaponSocketRight.rotation.x += (weaponBaseRot.x + weaponSwingX - weaponSocketRight.rotation.x) * blend;
-        weaponSocketRight.rotation.y += (weaponBaseRot.y + weaponSwingY - weaponSocketRight.rotation.y) * blend;
-        weaponSocketRight.rotation.z += (weaponBaseRot.z + weaponSwingZ - weaponSocketRight.rotation.z) * blend;
-      }
-    } else if (heroMotionGroup) {
-      let hasStanceClip = true;
-      let poseFallbackUsed = false;
-      let targetMotionY = 0;
-      let targetMotionZ = 0;
-      let targetMotionRotX = 0;
-      const requestedStance = p.isDead
-        ? 'DEAD'
-        : (p.hitReactTimer > 0 ? 'HIT_REACT' : p.posture);
-      state.requestedStance = requestedStance;
-
-      if (p.isDead) {
-        state.activePoseMode = 'DEAD_CLIP';
-        poseFallbackUsed = !heroActions.has('death_kneel_right') && !heroActions.has('Dead');
-      } else if (p.hitReactTimer > 0) {
-        const hasHitClip = heroActions.has('hit_react') && state.activeAnimName === 'hit_react';
-        poseFallbackUsed = !hasHitClip;
-        state.activePoseMode = hasHitClip ? 'GLB_CLIP_HIT_REACT' : 'FALLBACK_HIT_REACT';
-        if (poseFallbackUsed) {
-          const flinchEnv = Math.sin(Math.min(1, p.hitReactTimer / 0.48) * Math.PI);
-          // Mild clamped upright recoil so character never arches upside-down
-          targetMotionRotX = -0.18 * flinchEnv;
-          targetMotionZ = -0.08 * flinchEnv;
-        }
-      } else if (p.posture === 'PRONE') {
-        const activeIsProneClip = state.activeAnimName === 'prone_idle' || state.activeAnimName === 'crawl_forward';
-        hasStanceClip = activeIsProneClip;
-        let torsoStillUpright = false;
-        if (activeIsProneClip && heroHeadBone && heroHipsBone && heroRoot) {
-          heroHeadBone.getWorldPosition(_wpChildPos);
-          heroHipsBone.getWorldPosition(_wpBonePos);
-          // Measure in heroRoot local space (scaled to meters) so heroMotionGroup.rotation.x never causes oscillation
-          heroRoot.worldToLocal(_wpChildPos);
-          heroRoot.worldToLocal(_wpBonePos);
-          const torsoDyMeters = (_wpChildPos.y - _wpBonePos.y) * Math.max(0.001, heroRoot.scale.y);
-          torsoStillUpright = torsoDyMeters > 0.42;
-        }
-        poseFallbackUsed = !activeIsProneClip || torsoStillUpright;
-        if (poseFallbackUsed) {
-          state.activePoseMode = 'FALLBACK_HORIZONTAL_PRONE';
-          targetMotionRotX = Math.PI * 0.47; // lay flat horizontally forward (+Z)
-          targetMotionY = 0.22; // safe clearance above getGroundY(x, z)
-        } else {
-          state.activePoseMode = 'GLB_CLIP_PRONE';
-        }
-      } else if (p.posture === 'CROUCH') {
-        const activeIsCrouchClip = state.activeAnimName === 'rifle_kneel_aim' || state.activeAnimName === 'rifle_aim_walk';
-        hasStanceClip = activeIsCrouchClip;
-        let hipsStillStanding = false;
-        if (activeIsCrouchClip && heroHipsBone && heroRoot) {
-          heroHipsBone.getWorldPosition(_wpBonePos);
-          heroRoot.worldToLocal(_wpBonePos);
-          const hipsRelYMeters = (_wpBonePos.y * Math.max(0.001, heroRoot.scale.y)) + heroBindFootOffsetY;
-          hipsStillStanding = hipsRelYMeters > 0.80;
-        }
-        poseFallbackUsed = !activeIsCrouchClip || hipsStillStanding;
-        if (poseFallbackUsed) {
-          state.activePoseMode = 'FALLBACK_LOWERED_CROUCH';
-          targetMotionY = -0.26;
-        } else {
-          state.activePoseMode = 'GLB_CLIP_CROUCH';
-        }
-      } else {
-        state.activePoseMode = 'GLB_CLIP_STAND';
-      }
-
-      state.appliedClipName = state.activeAnimName;
-      state.poseFallbackUsed = poseFallbackUsed;
-      const diagKey = `${requestedStance}|${state.appliedClipName || 'NONE'}|${poseFallbackUsed}|${state.activePoseMode}`;
-      if (diagKey !== state.lastPoseDiagKey) {
-        state.lastPoseDiagKey = diagKey;
-        console.log(
-          `[DenzThreePOC][PoseDiag] requestedStance=${requestedStance} appliedClipName=${state.appliedClipName || 'NONE'} poseFallbackUsed=${poseFallbackUsed} mode=${state.activePoseMode}`
-        );
-      }
-
-      const pivotLerp = Math.min(1, dt * 14);
-      heroMotionGroup.position.x = 0;
-      heroMotionGroup.position.z += (targetMotionZ - heroMotionGroup.position.z) * pivotLerp;
-      heroMotionGroup.position.y += (targetMotionY - heroMotionGroup.position.y) * pivotLerp;
-      heroMotionGroup.rotation.x += (targetMotionRotX - heroMotionGroup.rotation.x) * pivotLerp;
-      heroMotionGroup.rotation.y = 0;
-      heroMotionGroup.rotation.z = 0;
-    }
+    state.activeAnimName = null;
+    state.appliedClipName = null;
+    state.poseFallbackUsed = false;
+    state.activePoseMode = 'STATIC';
     if (mysticForestEnv) {
       mysticForestEnv.setActivePoseMode(state.activePoseMode);
       mysticForestEnv.update(camera);
-    }
-
-    // Axis-agnostic upper-body ready-to-fire / aim stance overlay after heroMixer.update(dt)
-    const isFirearmReady = state.weaponVisible && state.weaponType !== 'none' && state.weaponType !== 'melee';
-    const shouldRaiseAim =
-      isFirearmReady &&
-      !p.isDead &&
-      p.posture !== 'PRONE' &&
-      p.reloadTimer <= 0 &&
-      p.grenadeTimer <= 0 &&
-      p.hitReactTimer <= 0 &&
-      p.defendTimer <= 0 &&
-      p.emoteTimer <= 0;
-    const targetAimWeight = shouldRaiseAim
-      ? ((state.aimHoldTimer > 0 || p.fireTimer > 0) ? 0.88 : (mag > 0.6 ? 0.28 : 0.62))
-      : 0.0;
-    state.aimBlendWeight += (targetAimWeight - state.aimBlendWeight) * Math.min(1, dt * 12);
-    if (heroRightHandBone && state.aimBlendWeight > 0.01) {
-      _wpAimDir.set(
-        Math.sin(p.yaw),
-        0.06 + state.recoilAmount * 0.16,
-        Math.cos(p.yaw)
-      ).normalize();
-
-      const applyBoneAimAssist = (bone, targetChild, blendFactor) => {
-        if (!bone || !targetChild || blendFactor <= 0.005) return;
-        bone.updateWorldMatrix(true, false);
-        targetChild.updateWorldMatrix(true, false);
-        bone.getWorldPosition(_wpBonePos);
-        targetChild.getWorldPosition(_wpChildPos);
-        _wpCurDir.subVectors(_wpChildPos, _wpBonePos);
-        if (_wpCurDir.lengthSq() <= 0.0001) return;
-        _wpCurDir.normalize();
-        _wpDeltaQ.setFromUnitVectors(_wpCurDir, _wpAimDir);
-        bone.getWorldQuaternion(_wpCurWorldQ);
-        _wpTargetWorldQ.multiplyQuaternions(_wpDeltaQ, _wpCurWorldQ);
-        if (bone.parent) {
-          bone.parent.getWorldQuaternion(_wpParentWorldQ);
-          _wpParentWorldQ.invert();
-          _wpTargetWorldQ.premultiply(_wpParentWorldQ);
-        }
-        bone.quaternion.slerp(_wpTargetWorldQ, blendFactor);
-      };
-
-      // Light shoulder bracing -> primary upper-arm aim -> forearm barrel leveling
-      if (heroRightShoulderBone && heroRightArmBone) {
-        applyBoneAimAssist(heroRightShoulderBone, heroRightArmBone, state.aimBlendWeight * 0.24);
-      }
-      if (heroRightArmBone) {
-        applyBoneAimAssist(heroRightArmBone, heroRightHandBone, state.aimBlendWeight * 0.78);
-      }
-      if (heroRightForeArmBone) {
-        applyBoneAimAssist(heroRightForeArmBone, heroRightHandBone, state.aimBlendWeight * 0.56);
-      }
     }
 
     if (state.muzzleFlashTimer > 0) {

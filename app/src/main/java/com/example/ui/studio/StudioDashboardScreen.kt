@@ -684,7 +684,7 @@ private fun CharacterSelectorPanel(
         val compactCards = panelWidth < 370.dp
         ArenaCharacterPreset.entries.forEach { preset ->
           val isAvailable = preset.isAvailable
-          val isActive = isAvailable && preset == selected
+          val isSelected = isAvailable && preset == selected
           val presetAccent = characterAccentColor(preset)
           Box(
             modifier =
@@ -694,11 +694,11 @@ private fun CharacterSelectorPanel(
                 .testTag("char_card_${preset.name.lowercase()}")
                 .clickable(enabled = isAvailable) { onSelect(preset) },
           ) {
-            if (isActive) {
-              // Active slot uses bg_card_gold_corners + live 3D soldier_sf.glb thumbnail
+            if (isAvailable) {
+              // Active/available slot uses bg_card_gold_corners + thumbnail
               Image(
                 painter = painterResource(id = R.drawable.bg_card_gold_corners),
-                contentDescription = "Bingkai Aktif ${preset.label}",
+                contentDescription = "Bingkai Karakter ${preset.label}",
                 contentScale = ContentScale.FillBounds,
                 modifier =
                   Modifier.fillMaxSize()
@@ -732,7 +732,7 @@ private fun CharacterSelectorPanel(
                         )
                       ),
                 )
-                if (activeThumbnail != null) {
+                if (activeThumbnail != null && isSelected) {
                   Image(
                     bitmap = activeThumbnail,
                     contentDescription = "Thumbnail 3D ${preset.label} (${preset.modelFileName})",
@@ -741,10 +741,10 @@ private fun CharacterSelectorPanel(
                     modifier = Modifier.fillMaxSize(),
                   )
                 } else {
-                  // Sleek bright tactical stand-in while live 3D soldier_sf.glb snapshot renders
+                  // Sleek bright tactical stand-in while live 3D thumbnail snapshot renders
                   Icon(
                     imageVector = Icons.Filled.Person,
-                    contentDescription = "Memuat preview 3D ${preset.label}",
+                    contentDescription = "Preview ${preset.label}",
                     tint = Color(0xFFBDF2DF),
                     modifier = Modifier.size(28.dp).padding(bottom = 10.dp),
                   )
@@ -761,22 +761,24 @@ private fun CharacterSelectorPanel(
                     ),
               )
 
-              Box(
-                modifier =
-                  Modifier.align(Alignment.TopEnd)
-                    .padding(2.dp)
-                    .size(15.dp)
-                    .clip(CircleShape)
-                    .background(DenzEmerald)
-                    .testTag("char_check_${preset.name.lowercase()}"),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Check,
-                  contentDescription = "Aktif",
-                  tint = Color(0xFF07140F),
-                  modifier = Modifier.size(10.dp),
-                )
+              if (isSelected) {
+                Box(
+                  modifier =
+                    Modifier.align(Alignment.TopEnd)
+                      .padding(2.dp)
+                      .size(15.dp)
+                      .clip(CircleShape)
+                      .background(DenzEmerald)
+                      .testTag("char_check_${preset.name.lowercase()}"),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Aktif",
+                    tint = Color(0xFF07140F),
+                    modifier = Modifier.size(10.dp),
+                  )
+                }
               }
 
               Text(

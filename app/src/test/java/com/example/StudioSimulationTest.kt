@@ -131,26 +131,11 @@ class StudioSimulationTest {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
 
     val expectedGlbs = listOf(
-      "rifle_kneel_aim.glb",
-      "rifle_aim_walk.glb",
-      "rifle_run.glb",
-      "rifle_fire.glb",
-      "rifle_reload.glb",
-      "pistol_fire.glb",
-      "grenade_throw.glb",
-      "prone_idle.glb",
-      "crawl_forward.glb",
-      "hit_react.glb",
-      "death_kneel_right.glb",
-      "melee_dagger_combo.glb",
-      "melee_sword_slash.glb",
       "monster_claw_swipe.glb",
       "monster_roar.glb",
       "monster_zombie_walk.glb",
       "hero_male.glb",
       "soldier_sf.glb",
-      "Meshy_AI_soldier_sf_20261226_animate.glb",
-      "avatar_brag_claps.glb",
     )
 
     expectedGlbs.forEach { fileName ->
@@ -166,6 +151,28 @@ class StudioSimulationTest {
       assertEquals('l'.code.toByte(), bytes[1])
       assertEquals('T'.code.toByte(), bytes[2])
       assertEquals('F'.code.toByte(), bytes[3])
+    }
+
+    val deletedPlayerAnimGlbs = listOf(
+      "rifle_kneel_aim.glb",
+      "rifle_aim_walk.glb",
+      "rifle_run.glb",
+      "rifle_fire.glb",
+      "rifle_reload.glb",
+      "pistol_fire.glb",
+      "grenade_throw.glb",
+      "prone_idle.glb",
+      "crawl_forward.glb",
+      "hit_react.glb",
+      "death_kneel_right.glb",
+      "melee_dagger_combo.glb",
+      "melee_sword_slash.glb",
+      "Meshy_AI_soldier_sf_20261226_animate.glb",
+      "avatar_brag_claps.glb",
+    )
+    val existingModels = (context.assets.list("models") ?: emptyArray()).toSet()
+    deletedPlayerAnimGlbs.forEach { removed ->
+      assertTrue("Removed player animation GLB must not exist: $removed", !existingModels.contains(removed))
     }
 
     listOf("anim_retarget.js", "grenade_fx.js", "monster_ai.js", "three_poc.js").forEach { jsFile ->
@@ -192,7 +199,7 @@ class StudioSimulationTest {
       "toggleProne",
       "toggleCrouchAim",
       "triggerMelee",
-      "death_kneel_right",
+      "MONSTER_ANIM_STATES",
       "GRENADE_EXPLODED",
       "MONSTER_ROAR",
       "MONSTER_ATTACK_PLAYER",
@@ -314,34 +321,18 @@ class StudioSimulationTest {
     assertTrue(pocJs.contains("cycleWeapon"))
     assertTrue(pocJs.contains("onGameEvent"))
 
-    // All 9 soldier_sf animations mapped to arena game events
-    listOf(
-      "Running",
-      "Walking",
-      "Arise",
-      "Attack",
-      "Dead",
-      "Idle",
-      "Skill_03",
-      "Boxing_Practice",
-      "Unsteady_Walk",
-    ).forEach { animName ->
-      assertTrue("Missing animation mapping for $animName", pocJs.contains(animName))
-    }
+    // All player animation registries cleared; only monster animations retained
+    assertTrue(pocJs.contains("const HERO_ANIM_CLIP_SOURCES = [];"))
+    assertTrue(pocJs.contains("const PLAYER_ACTION_CLIP_FILES = [];"))
+    assertTrue(pocJs.contains("gltf.animations = [];"))
     assertTrue(pocJs.contains("triggerEmote"))
     assertTrue(pocJs.contains("triggerSabotage"))
     assertTrue(pocJs.contains("triggerDead"))
     assertTrue(pocJs.contains("triggerRevive"))
-    assertTrue(pocJs.contains("crossFadeTo"))
-    assertTrue(pocJs.contains("setEffectiveTimeScale"))
-    assertTrue(pocJs.contains("clampWhenFinished = true"))
-    assertTrue(pocJs.contains("1.15"))
-    assertTrue(pocJs.contains("1.6"))
-    assertTrue(pocJs.contains("< 0.25"))
-    assertTrue(pocJs.contains("Brag_n_Claps_Clean"))
-    assertTrue(pocJs.contains("avatar_brag_claps.glb"))
-    assertTrue(pocJs.contains("loadSpectatorCelebrationAvatar"))
     assertTrue(pocJs.contains("triggerWinnerCelebration"))
+    assertTrue(pocJs.contains("MONSTER_WALK"))
+    assertTrue(pocJs.contains("MONSTER_ROAR"))
+    assertTrue(pocJs.contains("MONSTER_CLAW_SWIPE"))
     assertTrue(
       pocJs.contains("root.getObjectByName('mixamorig:RightHand') || root.getObjectByName('RightHand')") ||
         (pocJs.contains("getObjectByName('mixamorig:RightHand')") && pocJs.contains("getObjectByName('RightHand')"))
@@ -366,14 +357,10 @@ class StudioSimulationTest {
     assertEquals('T'.code.toByte(), heroBytes[2])
     assertEquals('F'.code.toByte(), heroBytes[3])
 
-    val bragGlbResp = com.example.engine.ArenaWebAssetResolver.resolve(
-      context,
-      android.net.Uri.parse("https://appassets.androidplatform.net/assets/models/avatar_brag_claps.glb"),
-    )
-    assertEquals(200, bragGlbResp?.statusCode)
-    assertEquals("model/gltf-binary", bragGlbResp?.mimeType)
-    val bragBytes = bragGlbResp?.data?.readBytes() ?: ByteArray(0)
-    assertTrue(bragBytes.size > 3_000_000)
+    val monsterJs = context.assets.open("arena/monster_ai.js").bufferedReader().use { it.readText() }
+    assertTrue(monsterJs.contains("buildMonsterActions"))
+    assertTrue(monsterJs.contains("transitionMonsterAnimState"))
+    assertTrue(monsterJs.contains("MONSTER_ANIM_STATES"))
   }
 
   @Test
@@ -650,28 +637,23 @@ class ArenaLandscapeUiTest {
   }
 
   @Test
-  fun threePocGuardsFirearmsAgainstMeleeSwordSwing() {
+  fun threePocGuardsFirearmsAndUsesBallisticsWithoutPlayerAnimations() {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
-    assertTrue(pocJs.contains("const ENABLE_BACKGROUND_SPECTATOR = false;"))
-    assertTrue(pocJs.contains("WEAPON_ANIM_CONFIG"))
-    assertTrue(pocJs.contains("playWeaponFireAnimation"))
-    assertTrue(pocJs.contains("loadConfiguredWeaponAnimationClips"))
-    assertTrue(pocJs.contains("getWeaponAnimConfig"))
-    assertTrue(pocJs.contains("registerWeaponAnimationOverride"))
-    assertTrue(pocJs.contains("isFirearmClipCompatible"))
-    assertTrue(pocJs.contains("MELEE_CLIP_PATTERN"))
+    assertTrue(pocJs.contains("WEAPON_BALLISTICS"))
+    assertTrue(pocJs.contains("getWeaponBallistics"))
     assertTrue(pocJs.contains("spawnBulletTracer"))
     assertTrue(pocJs.contains("Raycaster"))
     assertTrue(pocJs.contains("aimHoldTimer"))
     assertTrue(pocJs.contains("cameraShake"))
-    assertTrue(pocJs.contains("FirearmGuard"))
     assertTrue(pocJs.contains("dumpGlbStructure"))
     assertTrue(pocJs.contains("logActiveGlbDiagnosticsOnce"))
     assertTrue(pocJs.contains("RightShoulder"))
     assertTrue(pocJs.contains("RightForeArm"))
     assertTrue(pocJs.contains("recoilPosZ"))
     assertTrue(pocJs.contains("recoilPitchX"))
+    assertTrue(!pocJs.contains("playWeaponFireAnimation"))
+    assertTrue(!pocJs.contains("loadConfiguredWeaponAnimationClips"))
   }
 
   @Test
@@ -710,7 +692,7 @@ class ArenaLandscapeUiTest {
     assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.stance)
     assertEquals(com.example.domain.model.Stance.PRONE, vm.uiState.value.arenaSummary.playerPosture)
 
-    // Death (HP == 0 / death_kneel_right) resets stance safely back to STAND and blocks non-STAND while dead
+    // Death (HP == 0) resets stance safely back to STAND and blocks non-STAND while dead
     repeat(4) {
       vm.onArenaBridgeEvent("MONSTER_ATTACK_PLAYER", """{"damage":35,"blocked":false}""")
     }
@@ -733,7 +715,7 @@ class ArenaLandscapeUiTest {
     vm.endSession()
     assertEquals(com.example.domain.model.Stance.STAND, vm.uiState.value.stance)
 
-    // Three.js loader/controller checks: setStance API, keyboard shortcuts, 0.12-0.18s crossfades, clips & camera lerp
+    // Three.js controller checks: setStance API, keyboard shortcuts, camera lerp, and zero player animation clips
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     val pocJs = context.assets.open("arena/three_poc.js").bufferedReader().use { it.readText() }
     assertTrue(pocJs.contains("setStance(stance)"))
@@ -741,15 +723,10 @@ class ArenaLandscapeUiTest {
     assertTrue(pocJs.contains("KeyC"))
     assertTrue(pocJs.contains("KeyX"))
     assertTrue(pocJs.contains("ControlLeft"))
-    assertTrue(pocJs.contains("rifle_kneel_aim.glb"))
-    assertTrue(pocJs.contains("prone_idle.glb"))
-    assertTrue(pocJs.contains("crawl_forward.glb"))
     assertTrue(pocJs.contains("stanceCamYOffset"))
     assertTrue(pocJs.contains("stanceLookY"))
     assertTrue(pocJs.contains("stanceFppEyeY"))
-    assertTrue(pocJs.contains("playHeroAnimation(crawlKey, 0.14"))
-    assertTrue(pocJs.contains("playHeroAnimation(proneKey, 0.16"))
-    assertTrue(pocJs.contains("playHeroAnimation(kneelKey, 0.15"))
+    assertTrue(!pocJs.contains("playHeroAnimation"))
   }
 }
 
@@ -877,36 +854,35 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue("Hero soldier should be proportional", heroBoundsBeforeScroll.height in (bgBounds.height * 0.24f)..(bgBounds.height * 0.37f))
     assertTrue("Fixed hero stage should sit above PILIH KARAKTER", heroBoundsBeforeScroll.top < panelBounds.top)
 
-    // Character selector panel: ONLY SOLDIER is active (live 3D thumbnail slot); others are empty/locked (+ KOSONG)
+    // Character selector panel: SOLDIER and EXPLORER are active; Scout and Medic are empty/locked (+ KOSONG)
     composeRule.onNodeWithTag("panel_select_character").assertIsDisplayed()
     composeRule.onNodeWithTag("char_thumb_soldier", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("char_thumb_explorer", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("char_check_soldier", useUnmergedTree = true).assertIsDisplayed()
-    composeRule.onNodeWithTag("char_empty_explorer", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("char_empty_scout", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("char_empty_medic", useUnmergedTree = true).assertIsDisplayed()
-    composeRule.onNodeWithTag("char_check_explorer", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("char_check_scout", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("char_check_medic", useUnmergedTree = true).assertDoesNotExist()
     assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
 
-    // Clicking empty slots must NOT change selectedCharacter or trigger celebration emote
+    // Clicking explorer slot selects explorer & triggers celebration badge
     composeRule.onNodeWithTag("char_card_explorer").performClick()
-    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
-    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
-    composeRule.onNodeWithTag("studio_celebration_badge").assertDoesNotExist()
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.EXPLORER, vm.uiState.value.selectedCharacter)
+    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
+    composeRule.onNodeWithTag("studio_celebration_badge").assertIsDisplayed()
 
     composeRule.onNodeWithTag("char_card_scout").performClick()
-    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
-    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.EXPLORER, vm.uiState.value.selectedCharacter)
+    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
 
     composeRule.onNodeWithTag("char_card_medic").performClick()
-    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
-    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.EXPLORER, vm.uiState.value.selectedCharacter)
+    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
 
     // Tapping active SOLDIER slot triggers celebration cleanly
     composeRule.onNodeWithTag("char_card_soldier").performClick()
     assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
-    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
+    assertEquals(2, vm.uiState.value.characterCelebrationTrigger)
     composeRule.onNodeWithTag("studio_celebration_badge").assertIsDisplayed()
 
     // Control buttons (START, PAUSE, END) aligned in 1 horizontal row
@@ -989,8 +965,11 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue("SOLDIER must be available", soldier.isAvailable)
     assertTrue("SOLDIER GLB must exist", models.contains(soldier.modelFileName))
 
+    val explorer = com.example.domain.model.ArenaCharacterPreset.EXPLORER
+    assertTrue("EXPLORER must be available", explorer.isAvailable)
+    assertTrue("EXPLORER GLB must exist", models.contains(explorer.modelFileName))
+
     listOf(
-      com.example.domain.model.ArenaCharacterPreset.EXPLORER,
       com.example.domain.model.ArenaCharacterPreset.SCOUT,
       com.example.domain.model.ArenaCharacterPreset.MEDIC,
     ).forEach { emptyPreset ->
@@ -1000,8 +979,8 @@ class DashboardRedesignAndLoadoutPersistenceTest {
 
     val vm = StudioViewModel()
     vm.selectCharacterPreset(com.example.domain.model.ArenaCharacterPreset.EXPLORER)
-    assertEquals(com.example.domain.model.ArenaCharacterPreset.SOLDIER, vm.uiState.value.selectedCharacter)
-    assertEquals(0, vm.uiState.value.characterCelebrationTrigger)
+    assertEquals(com.example.domain.model.ArenaCharacterPreset.EXPLORER, vm.uiState.value.selectedCharacter)
+    assertEquals(1, vm.uiState.value.characterCelebrationTrigger)
 
     val previewHtmlResp = com.example.engine.ArenaWebAssetResolver.resolve(
       context,
@@ -1014,7 +993,8 @@ class DashboardRedesignAndLoadoutPersistenceTest {
     assertTrue(previewJs.contains("capturePortraitThumbnail"))
     assertTrue(previewJs.contains("THUMBNAIL"))
     assertTrue(previewJs.contains("triggerCelebration"))
-    assertTrue(previewJs.contains("returnToIdle"))
+    assertTrue(previewJs.contains("gltf.animations = [];"))
+    assertTrue(!previewJs.contains("ensureAvaturnClapClip"))
   }
 
   @Test

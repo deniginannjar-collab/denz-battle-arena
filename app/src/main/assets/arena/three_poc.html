@@ -199,6 +199,289 @@
       text-overflow: ellipsis;
       z-index: 15;
     }
+    /* Tactical Gate HUD */
+    .tactical-gate-hud {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      z-index: 17;
+      pointer-events: none;
+      max-width: 90vw;
+    }
+    .hud-stage-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 12px;
+      border-radius: 999px;
+      background: rgba(6, 14, 32, 0.82);
+      border: 1px solid #2de39d;
+      color: #2de39d;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      box-shadow: 0 0 10px rgba(45, 227, 157, 0.28);
+    }
+    .hud-gate-timer {
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: rgba(45, 12, 22, 0.88);
+      border: 1px solid #ff3b6b;
+      color: #ffd6e0;
+      font-size: 10px;
+      font-weight: 800;
+      animation: pulseAlert 1.2s infinite alternate;
+    }
+    @keyframes pulseAlert {
+      from { box-shadow: 0 0 4px rgba(255, 59, 107, 0.3); }
+      to { box-shadow: 0 0 14px rgba(255, 59, 107, 0.8); }
+    }
+    .hud-objective-text {
+      color: #dff7ff;
+      font-size: 9.5px;
+      font-weight: 600;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      text-align: center;
+    }
+    /* Tactical Gate Modal Overlay */
+    .tactical-gate-modal {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, rgba(8, 16, 40, 0.92), rgba(4, 8, 20, 0.98));
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 30;
+      touch-action: manipulation;
+    }
+    .gate-modal-card {
+      width: 90%;
+      max-width: 380px;
+      padding: 14px 18px;
+      border-radius: 14px;
+      background: rgba(8, 18, 38, 0.96);
+      border: 1.5px solid #2de39d;
+      box-shadow: 0 0 24px rgba(45, 227, 157, 0.25);
+      color: #dff7ff;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+    .gate-modal-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .gate-badge {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      color: #ffd166;
+      background: rgba(255, 209, 102, 0.16);
+      border: 1px solid rgba(255, 209, 102, 0.45);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .gate-timer-pill {
+      font-size: 11px;
+      font-weight: 800;
+      color: #ff3b6b;
+      background: rgba(255, 59, 107, 0.16);
+      border: 1px solid rgba(255, 59, 107, 0.45);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .gate-title {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      color: #ffffff;
+      text-align: center;
+    }
+    .gate-subtitle {
+      font-size: 10px;
+      color: #8eb3d9;
+      text-align: center;
+      line-height: 1.3;
+    }
+    .gate-game-container {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    /* Gate 1 Radar Game */
+    .radar-scope-box {
+      width: 100%;
+      height: 44px;
+      background: #03140e;
+      border: 1.5px solid #2de39d;
+      border-radius: 8px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: inset 0 0 10px rgba(45, 227, 157, 0.2);
+    }
+    .radar-grid-lines {
+      position: absolute;
+      inset: 0;
+      background-image: linear-gradient(to right, rgba(45, 227, 157, 0.1) 1px, transparent 1px);
+      background-size: 16px 100%;
+    }
+    .radar-green-zone {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 36%;
+      width: 28%;
+      background: rgba(45, 227, 157, 0.45);
+      border-left: 2px solid #2de39d;
+      border-right: 2px solid #2de39d;
+      box-shadow: 0 0 12px rgba(45, 227, 157, 0.6);
+    }
+    .radar-sweep-needle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0%;
+      width: 4px;
+      background: #00e5ff;
+      box-shadow: 0 0 8px #00e5ff, 0 0 16px #00e5ff;
+      border-radius: 2px;
+    }
+    .radar-lock-status {
+      display: flex;
+      gap: 8px;
+    }
+    .lock-indicator {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(14, 28, 52, 0.8);
+      border: 1px solid rgba(142, 179, 217, 0.35);
+      color: #8eb3d9;
+    }
+    .lock-indicator.locked {
+      background: rgba(45, 227, 157, 0.22);
+      border-color: #2de39d;
+      color: #2de39d;
+      box-shadow: 0 0 8px rgba(45, 227, 157, 0.35);
+    }
+    .tactical-action-btn {
+      width: 100%;
+      min-height: 48px;
+      border-radius: 8px;
+      border: 1.5px solid #2de39d;
+      background: linear-gradient(180deg, rgba(45, 227, 157, 0.35), rgba(20, 110, 75, 0.55));
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 14px rgba(45, 227, 157, 0.3);
+    }
+    .tactical-action-btn:active {
+      transform: scale(0.97);
+      background: #2de39d;
+      color: #04100c;
+    }
+    /* Gate 3 Cipher Game */
+    .cipher-radar-clue {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      background: rgba(0, 229, 255, 0.1);
+      border: 1px solid rgba(0, 229, 255, 0.4);
+      padding: 6px 12px;
+      border-radius: 6px;
+      width: 100%;
+    }
+    .clue-label {
+      font-size: 8.5px;
+      color: #8eb3d9;
+      font-weight: 700;
+    }
+    .clue-frequency {
+      font-size: 13px;
+      font-weight: 800;
+      color: #00e5ff;
+      letter-spacing: 1.5px;
+    }
+    .cipher-code-display {
+      display: flex;
+      gap: 8px;
+    }
+    .code-digit {
+      width: 32px;
+      height: 38px;
+      border-radius: 6px;
+      background: rgba(14, 28, 52, 0.9);
+      border: 1.5px solid rgba(0, 229, 255, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 800;
+      color: #ffd166;
+    }
+    .cipher-keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      width: 100%;
+      max-width: 240px;
+    }
+    .keypad-btn {
+      min-height: 48px;
+      border-radius: 8px;
+      border: 1px solid rgba(142, 179, 217, 0.35);
+      background: rgba(16, 32, 60, 0.85);
+      color: #dff7ff;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .keypad-btn:active {
+      background: rgba(0, 229, 255, 0.35);
+      border-color: #00e5ff;
+    }
+    .keypad-del {
+      background: rgba(56, 16, 28, 0.85);
+      color: #ff3b6b;
+      border-color: rgba(255, 59, 107, 0.4);
+    }
+    .keypad-submit {
+      background: rgba(20, 80, 50, 0.85);
+      color: #2de39d;
+      border-color: rgba(45, 227, 157, 0.5);
+    }
+    .gate-fail-notice {
+      color: #ff3b6b;
+      font-size: 11px;
+      font-weight: 800;
+      text-align: center;
+      animation: pulseAlert 0.8s infinite alternate;
+    }
+    .hidden {
+      display: none !important;
+    }
   </style>
   <script type="importmap">
     {
@@ -211,6 +494,72 @@
 </head>
 <body>
   <div id="threeRoot"></div>
+
+  <!-- Tactical Gate HUD Banner -->
+  <div id="tacticalGateHud" class="tactical-gate-hud hidden">
+    <div class="hud-stage-pill" id="hudStageTitle">STAGE 1: SURVIVAL</div>
+    <div class="hud-gate-timer hidden" id="hudGateTimer">⏱️ 60s</div>
+    <div class="hud-objective-text" id="hudObjectiveText">Habisi zombi yang mendekat</div>
+  </div>
+
+  <!-- Tactical Gate Modal Overlay (Gate 1 & Gate 3) -->
+  <div id="tacticalGateModal" class="tactical-gate-modal hidden">
+    <div class="gate-modal-card">
+      <div class="gate-modal-header">
+        <div class="gate-badge" id="gateBadge">GERBANG TAKTIS</div>
+        <div class="gate-timer-pill" id="gateTimerPill">⏱️ 60s</div>
+      </div>
+      <h3 class="gate-title" id="gateTitle">KALIBRASI SINYAL RADAR</h3>
+      <p class="gate-subtitle" id="gateSubtitle">Kunci sinyal saat indikator berada di zona hijau (3x)</p>
+
+      <!-- Gate 1: Radar Signal Calibration Game -->
+      <div id="gate1RadarGame" class="gate-game-container hidden">
+        <div class="radar-scope-box">
+          <div class="radar-grid-lines"></div>
+          <div class="radar-green-zone" id="radarGreenZone"></div>
+          <div class="radar-sweep-needle" id="radarSweepNeedle"></div>
+        </div>
+        <div class="radar-lock-status" id="radarLockStatus">
+          <span class="lock-indicator" id="lockInd1">LOCK 1 [ ]</span>
+          <span class="lock-indicator" id="lockInd2">LOCK 2 [ ]</span>
+          <span class="lock-indicator" id="lockInd3">LOCK 3 [ ]</span>
+        </div>
+        <button type="button" id="btnRadarLock" class="tactical-action-btn">KUNCI SINYAL (TAP / HOLD)</button>
+      </div>
+
+      <!-- Gate 3: Storm Coordinate Cipher Game -->
+      <div id="gate3CipherGame" class="gate-game-container hidden">
+        <div class="cipher-radar-clue">
+          <span class="clue-label">FREKUENSI RADAR TERDETEKSI:</span>
+          <span class="clue-frequency" id="cipherRadarClueText">8 4 1 2 MHz</span>
+        </div>
+        <div class="cipher-code-display" id="cipherCodeDisplay">
+          <span class="code-digit" id="codeDigit0">-</span>
+          <span class="code-digit" id="codeDigit1">-</span>
+          <span class="code-digit" id="codeDigit2">-</span>
+          <span class="code-digit" id="codeDigit3">-</span>
+        </div>
+        <div class="cipher-keypad">
+          <button type="button" class="keypad-btn" data-val="1">1</button>
+          <button type="button" class="keypad-btn" data-val="2">2</button>
+          <button type="button" class="keypad-btn" data-val="3">3</button>
+          <button type="button" class="keypad-btn" data-val="4">4</button>
+          <button type="button" class="keypad-btn" data-val="5">5</button>
+          <button type="button" class="keypad-btn" data-val="6">6</button>
+          <button type="button" class="keypad-btn" data-val="7">7</button>
+          <button type="button" class="keypad-btn" data-val="8">8</button>
+          <button type="button" class="keypad-btn" data-val="9">9</button>
+          <button type="button" class="keypad-btn keypad-del" id="btnCipherClear">C</button>
+          <button type="button" class="keypad-btn" data-val="0">0</button>
+          <button type="button" class="keypad-btn keypad-submit" id="btnCipherSubmit">✓</button>
+        </div>
+      </div>
+
+      <div class="gate-fail-notice hidden" id="gateFailNotice">
+        TANTANGAN GAGAL! WAKTU HABIS. RESET KE STAGE 1...
+      </div>
+    </div>
+  </div>
 
   <div id="loadingOverlay">
     <div class="spinner"></div>

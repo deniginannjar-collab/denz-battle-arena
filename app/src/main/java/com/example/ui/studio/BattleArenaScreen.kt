@@ -357,6 +357,34 @@ fun BattleArenaScreen(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
                 }
+              } else if (state.arenaSummary.tacticalGateActive) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = DenzGold.copy(alpha = 0.88f),
+                  border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)),
+                ) {
+                  Text(
+                    text = "GERBANG ${state.arenaSummary.tacticalGateId}: ${state.arenaSummary.tacticalGateTimeLeft}s",
+                    color = Color.Black,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                  )
+                }
+              } else if (state.arenaSummary.tacticalStageId > 0) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = Color.Black.copy(alpha = 0.55f),
+                  border = BorderStroke(0.8.dp, DenzNeonCyan.copy(alpha = 0.5f)),
+                ) {
+                  Text(
+                    text = "STAGE ${state.arenaSummary.tacticalStageId} (${state.arenaSummary.tacticalStageTimeLeft}s)",
+                    color = DenzNeonCyan,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                  )
+                }
               }
             }
 
